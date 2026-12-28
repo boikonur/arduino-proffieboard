@@ -15,7 +15,24 @@ Sketches can use `PROFFIEBOARD_VERSION` (1, 2 or 3) or the board-specific
 
 1. Place this checkout under `hardware/profezzorn/stm32l4` in your Arduino sketchbook.
 2. Use the xPack Arm GCC 15.2.1 toolchain with the bundled LTO libraries.
-3. Restart the Arduino IDE and select your board and SD card setting.
+3. Restart the Arduino IDE and select your board. The SD settings in the table are the defaults for new selections.
+
+On V3 the driver requests high speed and checks the card's CMD6 response before
+switching to 48 MHz. Select SDIO Default Speed (`dosfs=sdmmc`) to keep the clock
+at 24 MHz. The saved `sdspi` option also uses standard-speed SDIO on V3.
+
+## Uploading over USB
+
+Connect only the intended STM32 board in DFU mode. Other STM32 products share
+the USB ID `0483:df11`. The uploader cannot identify the physical board from that
+ID alone. It checks immediately and then once per second for up to ten retries.
+If it times out, check the USB connection, DFU driver or permissions, and boot
+mode. A 1200-baud reset requires a running sketch with USB serial enabled.
+
+Use the full `.dfu` image for a USB DFU upload. The `.iap` file omits the first
+1 KiB containing the reset stub. An application-only update cannot replace that
+stub. A completed progress bar shows bytes transferred. Check the final exit
+status for errors.
 
 See the [ProffieOS setup guide](https://pod.hubbe.net/proffieboard-setup.html) for USB and driver setup.
 The bundled [Linux rules](drivers/linux/49-proffieboard.rules) and

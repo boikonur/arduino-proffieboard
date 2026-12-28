@@ -11,7 +11,14 @@ Add `--proffieos C:\path\to\ProffieOS` for the application builds. Select `confi
 
 **Do not upload the test sketches.** The runner uses compile-only tests and Unicorn to call ARM functions in simulated memory. The register model tests control flow and return values. It cannot verify flash programming voltages, timing, standby retention or electrical connections.
 
+## DFU launcher tests
+
+Run `python tests/test_upload.py` for the Bash launchers on Linux or macOS. On Windows the same command also covers the batch entry point and PowerShell helper. It uses Git for Windows Bash and the .NET Framework C# compiler for a temporary fake executable. Add `--cli arduino-cli` on Windows to exercise both Arduino upload and programmer recipes. The isolated package contains only the fake dfu-util and disables the serial reset. The tests check exact arguments, paths with spaces, delayed and absent devices, alternate interfaces, multiple matches, scan errors, transfer status and missing files.
+
 ## What the tests enforce
+
+- Inspect the linker's actual boot object load and both vector tables. Check that the DFU contains the 1 KiB stub and that the IAP payload matches the rest. Validate both suffixes. Run the linked Thumb code with simulated clocks, RTC flags and ROM vectors. Verify the destination, stack, remap, vector base and clearing of the DFU request. RAM is left unmapped during these two handoffs to detect accidental stack writes before the application takes over.
+- Check the packaged SD driver with six synthetic CMD6 responses, including a rejected switch with nonzero current. In the [SD Association physical layer specification, section 4.3.10](https://www.sdcard.org/cms/wp-content/themes/sdcard-org/dl.php?f=Part1_Physical_Layer_Simplified_Specification_Ver7.10.pdf#page=91), bits 511–496 report maximum current or power and bits 379–376 report the selected bus function.
 
 - Check the SRAM2 origin and size in the linker map. Check allocated ELF sections for overlap, stack bounds and page alignment. Fill SRAM1 including the stack and require one additional byte to fail when retained data occupies SRAM2. Verify that an ordinary sketch can still use the contiguous alias.
 - Link synthetic payloads with and without the EEPROM marker at the exact limit and one byte beyond. The last bytes come from a RAM initializer. Each deliberately oversized Arduino EEPROM sketch must fail with the reserved-flash diagnostic. Verify each successful DFU payload length against the linker and check its CRC.
@@ -43,6 +50,6 @@ The assignments below were checked against MCU footprint pads and copper net nam
 
 - The numeric pin tables retain their original ordering. `BUTTON` denotes the power button and `ATN` denotes the motion interrupt. Pin 13 controls an external power channel on V1/V2 and AUX on V3. `LED_BUILTIN` is unavailable on V1/V2. Unsupported aliases use `PROFFIE_PIN_NONE` (255). Check for that value before using an alias in third-party code that indexes a pin table directly.
 - `analogRead` takes a digital pin number on all Proffieboards. Use `A0` through `A5` or `analogInputToDigitalPin(index)` for numbered analog inputs. Review sketches that previously relied on implicit addition of 14. Only PA4 is routed as a DAC in these tables.
-- On V2, PB11 is SD power and also the optional Serial1 RX route. Avoid enabling both. On V3, PA3 is SD power. The card socket uses PC8–PC12 and PD2. The default and legacy `sdspi` choices now use standard-speed SDIO. High-speed SDIO remains selectable. SPI1 remains available separately.
+- On V2, PB11 is SD power and also the optional Serial1 RX route. Avoid enabling both. On V3, PA3 is SD power. The card socket uses PC8–PC12 and PD2. New selections default to high-speed SDIO. Explicit `sdmmc` and legacy `sdspi` choices retain standard-speed SDIO. SPI1 remains available separately.
 
-Before deploying, validate cold boot, standby and wake, the onboard LED where present, buttons, motion I²C and SD card reads on the actual revision. Test persistence with disposable data and a purpose-built sketch after confirming the memory map for that build.
+Before deploying, validate cold boot, standby and wake, the onboard LED where present, buttons and motion I²C on the actual revision. Verify a 1200-baud reset, USB enumeration, DFU upload and recovery. Test SD mounting, sustained reads and USB mass storage with representative cards at both V3 speeds. Test persistence with disposable data and a purpose-built sketch after confirming the memory map for that build.
