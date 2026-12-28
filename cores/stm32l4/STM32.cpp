@@ -167,7 +167,7 @@ void STM32Class::standby(uint32_t pin, uint32_t mode, uint32_t timeout)
 {
     uint32_t wakeup;
 
-    if (!(g_APinDescription[pin].attr & PIN_ATTR_WKUP_MASK))
+    if (pin >= NUM_TOTAL_PINS || !(g_APinDescription[pin].attr & PIN_ATTR_WKUP_MASK))
 	return;
 
     if ((mode != RISING) && (mode != FALLING))
@@ -187,7 +187,7 @@ void STM32Class::shutdown(uint32_t pin, uint32_t mode, uint32_t timeout)
 {
     uint32_t wakeup;
 
-    if (!(g_APinDescription[pin].attr & PIN_ATTR_WKUP_MASK))
+    if (pin >= NUM_TOTAL_PINS || !(g_APinDescription[pin].attr & PIN_ATTR_WKUP_MASK))
 	return;
 
     if ((mode != RISING) && (mode != FALLING))

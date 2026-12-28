@@ -169,13 +169,20 @@ extern const PinDescription g_APinDescription[] ;
 
 extern const unsigned int g_PWMInstances[] ;
 
-#define digitalPinToPort(P)        ( g_APinDescription[P].GPIO )
-#define digitalPinToBitMask(P)     ( g_APinDescription[P].bit )
+/* NUM_TOTAL_PINS is provided later by variant.h. Evaluate P only once. */
+static inline const PinDescription *stm32l4_pin_description(uint32_t pin, uint32_t count)
+{
+    static const PinDescription invalid = { 0, 0, 0, 0, PWM_INSTANCE_NONE, PWM_CHANNEL_NONE, ADC_INPUT_NONE };
+    return (pin < count) ? &g_APinDescription[pin] : &invalid;
+}
+
+#define digitalPinToPort(P)        (stm32l4_pin_description((P), NUM_TOTAL_PINS)->GPIO)
+#define digitalPinToBitMask(P)     (stm32l4_pin_description((P), NUM_TOTAL_PINS)->bit)
 #define portInputRegister(port)    ( (volatile uint32_t*)((volatile uint8_t*)(port) + 0x10) ) // IDR
 #define portOutputRegister(port)   ( (volatile uint32_t*)((volatile uint8_t*)(port) + 0x14) ) // ODR
 #define portSetRegister(port)      ( (volatile uint32_t*)((volatile uint8_t*)(port) + 0x18) ) // BSRR
 #define portClearRegister(port)    ( (volatile uint32_t*)((volatile uint8_t*)(port) + 0x28) ) // BRR
-#define digitalPinHasPWM(P)        ( g_APinDescription[P].attr & PIN_ATTR_PWM )
+#define digitalPinHasPWM(P)        (stm32l4_pin_description((P), NUM_TOTAL_PINS)->attr & PIN_ATTR_PWM)
 
 extern uint32_t SystemCoreClock;
 

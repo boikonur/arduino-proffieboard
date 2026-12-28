@@ -75,7 +75,7 @@ extern const PinDescription g_APinDescription[] =
   // 13, Button 2 (AUX), joined with PA2, i2c2 scl
   { GPIOB, GPIO_PIN_MASK(GPIO_PIN_PB13), GPIO_PIN_PB13,            (PIN_ATTR_EXTI),                                 PWM_INSTANCE_NONE,  PWM_CHANNEL_NONE, ADC_INPUT_NONE },
   // 14, Joined to PB13 (Button 2), adc, wkup
-  { GPIOA, GPIO_PIN_MASK(GPIO_PIN_PA2),  GPIO_PIN_PA2_TIM2_CH3,    (PIN_ATTR_PWM | PIN_ATTR_EXTI | PIN_ATTR_WKUP4), PWM_INSTANCE_TIM2,  PWM_CHANNEL_3,    ADC_INPUT_7 },
+  { GPIOA, GPIO_PIN_MASK(GPIO_PIN_PA2),  GPIO_PIN_PA2_TIM2_CH3,    (PIN_ATTR_ADC | PIN_ATTR_PWM | PIN_ATTR_EXTI | PIN_ATTR_WKUP4), PWM_INSTANCE_TIM2,  PWM_CHANNEL_3,    ADC_INPUT_7 },
   // 15, Button 3 (AUX2), spi2 mosi
   { GPIOB, GPIO_PIN_MASK(GPIO_PIN_PB15), GPIO_PIN_PB15_TIM15_CH2,  (PIN_ATTR_PWM | PIN_ATTR_EXTI),                  PWM_INSTANCE_TIM15, PWM_CHANNEL_2,    ADC_INPUT_NONE },
 
@@ -183,7 +183,7 @@ extern const unsigned int g_Wire2Instance = I2C_INSTANCE_I2C3;
 extern const unsigned int g_Wire2Mode = 0;
 
 // Overlaps with Free2/3
-extern const stm32l4_i2c_pins_t g_Wire3Pins = { GPIO_PIN_PB10_I2C2_SCL, GPIO_PIN_PB11_I2C2_SDA };
+extern const stm32l4_i2c_pins_t g_Wire3Pins = { GPIO_PIN_PB10_I2C4_SCL, GPIO_PIN_PB11_I2C4_SDA };
 extern const unsigned int g_Wire3Instance = I2C_INSTANCE_I2C4;
 extern const unsigned int g_Wire3Mode = 0;
 

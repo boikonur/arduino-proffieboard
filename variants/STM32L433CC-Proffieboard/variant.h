@@ -69,29 +69,30 @@ extern "C"
  *----------------------------------------------------------------------------*/
 
 // Number of pins defined in PinDescription array
-#define PINS_COUNT           (25u)
-#define NUM_DIGITAL_PINS     (20u)
+#define PINS_COUNT           NUM_TOTAL_PINS
+#define NUM_DIGITAL_PINS     NUM_TOTAL_PINS
 #define NUM_TOTAL_PINS       (40u)
 #define NUM_ANALOG_INPUTS    (6u)
-#define NUM_ANALOG_OUTPUTS   (2u)
-#define analogInputToDigitalPin(p)  ((p < 6u) ? (p) + 14u : -1)
+#define NUM_ANALOG_OUTPUTS   (1u)
 
-// LEDs (not actually a LED)
+// No general-purpose Arduino pin for this signal. The wiring API ignores it.
+#define PROFFIE_PIN_NONE     (255u)
+// No onboard status LED. Pin 13 controls the first external power channel.
 #define PIN_LED_13           (13u)
-#define PIN_LED              PIN_LED_13
-#define LED_BUILTIN          PIN_LED_13
+#define PIN_LED              PROFFIE_PIN_NONE
+#define LED_BUILTIN          PIN_LED
 
 /*
  * Analog pins
  */
 #define PIN_A0               (14u)
-#define PIN_A1               (15u)
+#define PIN_A1               (9u)
 #define PIN_A2               (16u)
 #define PIN_A3               (17u)
 #define PIN_A4               (18u)
 #define PIN_A5               (19u)
 #define PIN_DAC0             (14u)
-#define PIN_DAC1             (15u)
+#define PIN_DAC1             PROFFIE_PIN_NONE
 
 static const uint8_t A0  = PIN_A0;
 static const uint8_t A1  = PIN_A1;
@@ -100,16 +101,23 @@ static const uint8_t A3  = PIN_A3;
 static const uint8_t A4  = PIN_A4;
 static const uint8_t A5  = PIN_A5;
 static const uint8_t DAC0 = PIN_DAC0;
-static const uint8_t DAC1 = PIN_DAC1;
+static const uint8_t DAC1 __attribute__((deprecated("Only DAC0 is routed"))) = PIN_DAC1;
+
+// analogRead takes digital pin numbers. Convert analog indices explicitly.
+static inline int analogInputToDigitalPin(unsigned int index)
+{
+    static const uint8_t pins[] = { PIN_A0, PIN_A1, PIN_A2, PIN_A3, PIN_A4, PIN_A5 };
+    return index < NUM_ANALOG_INPUTS ? pins[index] : -1;
+}
 #define ADC_RESOLUTION		12
 #define DAC_RESOLUTION		12
 
-// Other pins
+// BUTTON is the power button. ATN is the motion interrupt.
 
-#define PIN_BUTTON           (39u)
+#define PIN_BUTTON           (21u)
 static const uint8_t BUTTON = PIN_BUTTON;
 
-#define PIN_ATN              (38u)
+#define PIN_ATN              (39u)
 static const uint8_t ATN = PIN_ATN;
 
 /*
@@ -118,14 +126,14 @@ static const uint8_t ATN = PIN_ATN;
 
 #define SERIAL_INTERFACES_COUNT 4
 
-#define PIN_SERIAL1_RX       (0ul)
-#define PIN_SERIAL1_TX       (1ul)
+#define PIN_SERIAL1_RX       (0u)
+#define PIN_SERIAL1_TX       (1u)
 
-#define PIN_SERIAL2_RX       (31ul)
-#define PIN_SERIAL2_TX       (30ul)
+#define PIN_SERIAL2_RX       (31u)
+#define PIN_SERIAL2_TX       (30u)
 
-#define PIN_SERIAL3_RX       (8ul)
-#define PIN_SERIAL3_TX       (9ul)
+#define PIN_SERIAL3_RX       (8u)
+#define PIN_SERIAL3_TX       (9u)
 
 /*
  * SPI Interfaces
@@ -134,7 +142,7 @@ static const uint8_t ATN = PIN_ATN;
 
 #define PIN_SPI_MISO         (12u)
 #define PIN_SPI_MOSI         (11u)
-#define PIN_SPI_SCK          (13u)
+#define PIN_SPI_SCK          (15u)
 
 #define PIN_SPI1_MISO        (22u)
 #define PIN_SPI1_MOSI        (23u)
@@ -146,7 +154,7 @@ static const uint8_t ATN = PIN_ATN;
 
 #define PIN_SPI_SD_ENABLE   GPIO_PIN_PB14
   
-static const uint8_t SS	  = 10;
+static const uint8_t SS   = 4;
 static const uint8_t MOSI = PIN_SPI_MOSI;
 static const uint8_t MISO = PIN_SPI_MISO;
 static const uint8_t SCK  = PIN_SPI_SCK;
@@ -157,7 +165,7 @@ static const uint8_t SCK  = PIN_SPI_SCK;
 #define WIRE_INTERFACES_COUNT 2
 
 #define PIN_WIRE_SDA         (7u)
-#define PIN_WIRE_SCL         (6u)
+#define PIN_WIRE_SCL         (30u)
 
 #define PIN_WIRE1_SDA        (4u)
 #define PIN_WIRE1_SCL        (3u)
@@ -170,10 +178,10 @@ static const uint8_t SCL = PIN_WIRE_SCL;
  */
 #define I2S_INTERFACES_COUNT 2
 
-#define PIN_I2S_SCK          (2u)
-#define PIN_I2S_FS           (3u)
-#define PIN_I2S_SD           (4u)
-#define PIN_I2S_MCK          (5u)
+#define PIN_I2S_SCK          (3u)
+#define PIN_I2S_FS           (2u)
+#define PIN_I2S_SD           (31u)
+#define PIN_I2S_MCK          (4u)
 
 #define PIN_I2S1_SCK         (24u)
 #define PIN_I2S1_FS          (21u)

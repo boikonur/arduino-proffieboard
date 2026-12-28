@@ -64,7 +64,7 @@ uint8_t Servo::attach(int pin)
 
 uint8_t Servo::attach(int pin, int min, int max)
 {
-    if (g_APinDescription[pin].GPIO == NULL) {
+    if ((uint32_t)pin >= NUM_TOTAL_PINS || g_APinDescription[pin].GPIO == NULL) {
 	return INVALID_SERVO;
     }
 
