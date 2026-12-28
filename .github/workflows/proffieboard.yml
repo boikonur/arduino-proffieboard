@@ -1,0 +1,42 @@
+name: Proffieboard regression tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  boards:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: profezzorn/ProffieOS
+          ref: 3c991a7ff224b3e486402efcb9f724b517921488
+          path: consumer/ProffieOS
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: arduino/setup-arduino-cli@v2
+        with:
+          version: '1.2.0'
+      - name: Prepare tools
+        shell: pwsh
+        run: |
+          python -m pip install -r tests/requirements.txt
+          arduino-cli core update-index
+          $zip = "$env:RUNNER_TEMP\gcc.zip"
+          curl.exe -fsSL --retry 3 'https://github.com/xpack-dev-tools/arm-none-eabi-gcc-xpack/releases/download/v15.2.1-1.1/xpack-arm-none-eabi-gcc-15.2.1-1.1-win32-x64.zip' -o $zip
+          if ((Get-FileHash $zip).Hash -ne 'BAE6A3D1667697CE750C3B13D6D26D80973ECEDC2CC87BF04869E83447FD93EA') {
+            throw 'Unexpected GCC archive'
+          }
+          tar.exe -xf $zip -C $env:RUNNER_TEMP
+      - name: Compile and emulate V1, V2 and V3
+        shell: pwsh
+        run: |
+          $ino = (Resolve-Path 'consumer/ProffieOS/ProffieOS.ino').Path
+          $config = '#define CONFIG_FILE "config/default_proffieboard_config.h"'
+          [IO.File]::WriteAllText($ino, [IO.File]::ReadAllText($ino).Replace("// $config", $config))
+          python tests/run.py --gcc "$env:RUNNER_TEMP\xpack-arm-none-eabi-gcc-15.2.1-1.1" --proffieos consumer/ProffieOS
