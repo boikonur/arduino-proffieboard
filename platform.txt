@@ -125,6 +125,7 @@ tools.stm32l4_dfu.path.linux={runtime.platform.path}/tools/linux
 tools.stm32l4_dfu.upload.params.verbose=-v
 tools.stm32l4_dfu.upload.params.quiet=
 tools.stm32l4_dfu.upload.pattern="{path}/{cmd}" "{build.vid}" "{build.pid}" "{build.path}/{build.project_name}.dfu"
+tools.stm32l4_dfu.upload.pattern.windows=cmd.exe /d /c call "{path}/{cmd}" "{build.vid}" "{build.pid}" "{build.path}/{build.project_name}.dfu"
 tools.stm32l4_dfu.program.params.verbose=-v
 tools.stm32l4_dfu.program.params.quiet=
 tools.stm32l4_dfu.program.pattern="{path}/{cmd}" "{build.vid}" "{build.pid}" "{build.path}/{build.project_name}.dfu"

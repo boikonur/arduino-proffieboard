@@ -1,0 +1,4 @@
+# Keep the launchers runnable when packaging from a Windows checkout.
+linux/stm32l4-upload text eol=lf
+macosx/stm32l4-upload text eol=lf
+windows/stm32l4-upload.bat -text whitespace=cr-at-eol

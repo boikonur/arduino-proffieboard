@@ -1,21 +1,18 @@
 #!/bin/bash
 
-TOOLDIR=$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd)
-
-RETRIES=10
-
-while [ $RETRIES -gt 0 ]
-do
-    if [ "$($TOOLDIR/dfu-util -l 2>/dev/null | grep 0483:df11)" != "" ]
-    then
-      $TOOLDIR/dfu-util -d $1:$2,0x0483:0xdf11 -a 0 -s 0x08000000:leave -D $3
-      echo "OK"
-      exit 0
+dfu="$(dirname "$0")/dfu-util"
+# Append one mark per retry so the bar also works in the Arduino console.
+remaining=..........
+printf 'Waiting for DFU ['
+while ! "$dfu" -l 2>/dev/null | grep -qi '0483:df11'; do
+    if [[ -z "$remaining" ]]; then
+        printf '] timed out\n'
+        exit 1
     fi
-    echo $RETRIES
-    RETRIES=$[$RETRIES -1];
-    sleep 1;
+    printf '#'
+    remaining=${remaining:1}
+    sleep 1
 done
+printf '%s] ready\n' "$remaining"
 
-echo "FAIL"
-exit 0
+exec "$dfu" -d "$1:$2,0x0483:0xdf11" -a 0 -s 0x08000000:leave -D "$3"
