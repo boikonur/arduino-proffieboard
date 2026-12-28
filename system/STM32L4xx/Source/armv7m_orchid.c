@@ -30,7 +30,7 @@
 
 #include <stdlib.h>
 
-#include "stm32l476xx.h"
+#include "stm32l4xx.h"
 
 #include "k_system.h"
 #include "armv7m_orchid.h"
