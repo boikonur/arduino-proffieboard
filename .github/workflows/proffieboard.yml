@@ -3,6 +3,20 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
+  posix-upload:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python tests/test_upload.py
   boards:
     runs-on: windows-latest
     timeout-minutes: 30
@@ -33,6 +47,8 @@ jobs:
             throw 'Unexpected GCC archive'
           }
           tar.exe -xf $zip -C $env:RUNNER_TEMP
+      - name: Exercise Windows DFU upload and programmer recipes with a fake device
+        run: python tests/test_upload.py --cli arduino-cli
       - name: Compile and emulate V1, V2 and V3
         shell: pwsh
         run: |
