@@ -1,0 +1,3 @@
+# Keep the launchers runnable when packaging from a Windows checkout.
+linux/openocd/bin/openocd text eol=lf
+macosx/openocd/bin/openocd text eol=lf

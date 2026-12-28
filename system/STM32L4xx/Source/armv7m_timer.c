@@ -30,7 +30,7 @@
 
 #include "armv7m.h"
 
-#include "stm32l476xx.h"
+#include "stm32l4xx.h"
 
 typedef struct _armv7m_timer_control_t {
     struct _armv7m_timer_t *next;

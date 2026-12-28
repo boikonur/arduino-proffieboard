@@ -1,0 +1,3 @@
+# Preserve the original CRLF files in the Windows driver and CMSIS device package.
+drivers/windows/*.inf -text whitespace=cr-at-eol
+system/CMSIS/Device/ST/STM32L4xx/Include/*.h -text whitespace=cr-at-eol

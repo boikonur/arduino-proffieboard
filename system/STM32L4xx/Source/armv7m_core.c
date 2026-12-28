@@ -28,7 +28,7 @@
 
 #include "armv7m.h"
 
-#include "stm32l476xx.h"
+#include "stm32l4xx.h"
 
 typedef struct _armv7m_core_control_t {
     uint32_t               clock;
