@@ -60,8 +60,11 @@
 
 MEMORY
 {
-   FLASH (rx)  : ORIGIN = 0x08000000, LENGTH = 0x00040000
-   SRAM1 (rwx) : ORIGIN = 0x20000000, LENGTH = 0x00010000
+   /* SRAM1 includes the contiguous alias of SRAM2 only when that bank is
+      otherwise unused. The stack/heap limit below enforces this exclusion. */
+   FLASH (rx)  : ORIGIN = 0x08000000, LENGTH = 256K
+   SRAM1 (rwx) : ORIGIN = 0x20000000, LENGTH = 64K
+   SRAM2 (rwx) : ORIGIN = 0x10000000, LENGTH = 16K
 }
 
 ENTRY(Reset_Handler)
@@ -174,6 +177,10 @@ SECTIONS
    .bss (NOLOAD) :
    {
      __bss_start__ = .;
+       /* Only an extracted EEPROM archive member reserves flash banks. */
+       __eeprom_start__ = .;
+       KEEP(*(.bss.eeprom))
+       __eeprom_end__ = .;
        *(.bss .bss.* .gnu.linkonce.b.*)
        *(COMMON)
        . = ALIGN(8);
@@ -202,15 +209,6 @@ SECTIONS
    {
        *(.stack*)
    } > SRAM1
-
-   /* Set stack top to end of RAM, and stack limit move down by
-    * size of stack_dummy section */
-   __StackTop = ORIGIN(SRAM1) + LENGTH(SRAM1);
-   __StackLimit = __StackTop - SIZEOF(.stack_dummy);
-   PROVIDE(__stack = __StackTop);
-        
-   /* Check if data + heap + stack exceeds RAM limit */
-   ASSERT(__StackLimit >= __HeapLimit, "region RAM overflowed with stack")
 
    .rodata2 :
    {
@@ -253,8 +251,21 @@ SECTIONS
 
    __etextbkp = LOADADDR(.backup);
 
-   __FlashBase = ALIGN(LOADADDR(.backup) + SIZEOF(.backup), 1024);
-   __FlashLimit = ORIGIN(FLASH) + LENGTH(FLASH);
+   /* The runtime protects whole 1 KiB pages starting at the base of SRAM2.
+      Keep writable sections outside those pages and the heap below the stack. */
+   ASSERT(__rodata2_start__ == ORIGIN(SRAM2), "SRAM2 protection must start at page zero")
+   ASSERT(__data2_start__ >= ALIGN(__rodata2_end__, 1024), "SRAM2 write protection overlap")
+   __StackTop = ORIGIN(SRAM1) + LENGTH(SRAM1)
+                - ((__backup_end__ > ORIGIN(SRAM2)) ? LENGTH(SRAM2) : 0);
+   __StackLimit = __StackTop - SIZEOF(.stack_dummy);
+   PROVIDE(__stack = __StackTop);
+   ASSERT(__StackLimit >= __HeapLimit, "RAM overflow into stack or SRAM2")
+
+   /* Include initializers copied to RAM. Only complete erase pages are free. */
+   __FlashImageEnd = LOADADDR(.backup) + SIZEOF(.backup);
+   __FlashBase = ALIGN(__FlashImageEnd, 2048);
+   __FlashLimit = ORIGIN(FLASH) + LENGTH(FLASH) - ((__eeprom_end__ != __eeprom_start__) ? 16K : 0);
+   ASSERT(__FlashImageEnd <= __FlashLimit, "Firmware overlaps reserved EEPROM flash")
 
    /* Stabs debugging sections.  */
    .stab          0 : { *(.stab) }

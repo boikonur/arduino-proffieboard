@@ -216,41 +216,34 @@ void  STM32Class::wdtReset()
 
 bool STM32Class::flashErase(uint32_t address, uint32_t count)
 {
-    if (address & 2047) {
+    if (!count || (address & 2047) || count > UINT32_MAX - 2047) {
 	return false;
     }
 
     count = (count + 2047) & ~2047;
 
-    if ((address < FLASHSTART) || ((address + count) > FLASHEND)) {
+    if (address < FLASHSTART || address >= FLASHEND || count > FLASHEND - address) {
 	return false;
     }
 
-    stm32l4_flash_unlock();
-    stm32l4_flash_erase(address, count);
+    bool success = stm32l4_flash_unlock() && stm32l4_flash_erase(address, count);
     stm32l4_flash_lock();
-    
-    return true;
+    return success;
 }
 
 bool STM32Class::flashProgram(uint32_t address, const void *data, uint32_t count)
 {
-    if ((address & 7) || (count & 7)) {
+    if (!data || !count || (address & 7) || (count & 7)) {
 	return false;
     }
 
-    if ((address < FLASHSTART) || ((address + count) > FLASHEND)) {
+    if (address < FLASHSTART || address >= FLASHEND || count > FLASHEND - address) {
 	return false;
     }
 
-    if (count)
-    {
-	stm32l4_flash_unlock();
-	stm32l4_flash_program(address, (const uint8_t*)data, count);
-	stm32l4_flash_lock();
-    }
-
-    return true;
+    bool success = stm32l4_flash_unlock() && stm32l4_flash_program(address, (const uint8_t*)data, count);
+    stm32l4_flash_lock();
+    return success;
 }
 
 void STM32Class::lsco(bool enable)
