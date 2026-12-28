@@ -1,20 +1,42 @@
-# Arduino Plugin for [Proffieboard](https://fredrik.hubbe.net/lightsaber/v6/)
+# Arduino core for [Proffieboard](https://fredrik.hubbe.net/lightsaber/v6/)
 
-## Installing
+This fork supports three boards. The Arduino board IDs and `PROFFIEBOARD_VERSION` values are unchanged.
 
-See the [ProffieOS Documentation](https://pod.hubbe.net/proffieboard-setup.html)
+| Board | Arduino board ID | MCU | SD card setting for ProffieOS |
+| --- | --- | --- | --- |
+| Proffieboard V1 | `Proffieboard-L433CC` | STM32L433CC | SPI |
+| Proffieboard V2 | `ProffieboardV2-L433CC` | STM32L433CC | SPI |
+| Proffieboard V3 | `ProffieboardV3-L452RE` | STM32L452RE | SDIO High Speed (`dosfs=sdmmc1`) |
 
-## Alternative installation method for developers
+Sketches can use `PROFFIEBOARD_VERSION` (1, 2 or 3) or the board-specific
+`ARDUINO_PROFFIEBOARD_V1`, `ARDUINO_PROFFIEBOARD_V2` and `ARDUINO_PROFFIEBOARD_V3` macros.
 
- 1. ```cd <SKETCHBOOK>```, where ```<SKETCHBOOK>``` is your Arduino Sketch folder:
-  * OS X: ```~/Documents/Arduino```
-  * Linux: ```~/Arduino```
-  * Windows: ```~/Documents/Arduino```
- 2. Create a folder named ```hardware```, if it does not exist, and change directories to it
- 3. Clone this repo: ```git clone https://github.com/profezzorn/arduino-proffieboard.git profezzorn/stm32l4```
- 4. Restart the Arduino IDE
- 5. Make sure you install any drivers you need from the instructions at the top.
+## Using this fork
+
+1. Place this checkout under `hardware/profezzorn/stm32l4` in your Arduino sketchbook.
+2. Use the xPack Arm GCC 15.2.1 toolchain with the bundled LTO libraries.
+3. Restart the Arduino IDE and select your board and SD card setting.
+
+See the [ProffieOS setup guide](https://pod.hubbe.net/proffieboard-setup.html) for USB and driver setup.
+The bundled [Linux rules](drivers/linux/49-proffieboard.rules) and
+[Windows serial driver definition](drivers/windows/proffieboard-cdc-acm.inf) cover all three boards.
+
+## Rebuilding the system libraries
+
+Arduino links the prebuilt libraries in `system/STM32L4xx/Lib`. After editing the system sources,
+run the following commands from the repository root with GNU Make and the matching toolchain.
+
+```sh
+make -C system/STM32L4xx/Source clean
+make -C system/STM32L4xx/Source TOOLS=/path/to/xpack-arm-none-eabi-gcc-15.2.1-1.1 install
+```
+
+V1 and V2 share the STM32L433 library. V3 uses the STM32L452 library.
+
+See the [regression suite](tests/README.md) to verify the board list, compile all three variants
+and check the resulting firmware images without uploading them.
 
 ## Credits
 
-This core is based on the [Arduino STM32L4 Core](https://github.com/GrumpyOldPizza/arduino-STM32L4). For now, the boards from the original core are still supported by this core.
+Based on [Arduino Proffieboard](https://github.com/profezzorn/arduino-proffieboard)
+and the [Arduino STM32L4 core](https://github.com/GrumpyOldPizza/arduino-STM32L4).

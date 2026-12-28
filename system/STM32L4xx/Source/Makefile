@@ -88,10 +88,6 @@ LSRCS = \
 	stm32l4_usbd_dap.c \
 	stm32l4_usbd_hid.c
 
-BOBJS_L432 = $(patsubst %.c,_out/stm32l432/%.o,$(BSRCS))
-LSRCS_L432 = startup_stm32l432xx.S $(LSRCS) 
-LOBJS_L432 = $(patsubst %.S,_out/stm32l432/%.o,$(filter-out %.c,$(LSRCS_L432))) $(patsubst %.c,_out/stm32l432/%.o,$(filter-out %.S,$(LSRCS_L432)))
-
 BOBJS_L433 = $(patsubst %.c,_out/stm32l433/%.o,$(BSRCS))
 LSRCS_L433 = startup_stm32l433xx.S $(LSRCS) 
 LOBJS_L433 = $(patsubst %.S,_out/stm32l433/%.o,$(filter-out %.c,$(LSRCS_L433))) $(patsubst %.c,_out/stm32l433/%.o,$(filter-out %.S,$(LSRCS_L433)))
@@ -100,33 +96,13 @@ BOBJS_L452 = $(patsubst %.c,_out/stm32l452/%.o,$(BSRCS))
 LSRCS_L452 = startup_stm32l452xx.S $(LSRCS) 
 LOBJS_L452 = $(patsubst %.S,_out/stm32l452/%.o,$(filter-out %.c,$(LSRCS_L452))) $(patsubst %.c,_out/stm32l452/%.o,$(filter-out %.S,$(LSRCS_L452)))
 
-BOBJS_L476 = $(patsubst %.c,_out/stm32l476/%.o,$(BSRCS))
-LSRCS_L476 = startup_stm32l476xx.S $(LSRCS) 
-LOBJS_L476 = $(patsubst %.S,_out/stm32l476/%.o,$(filter-out %.c,$(LSRCS_L476))) $(patsubst %.c,_out/stm32l476/%.o,$(filter-out %.S,$(LSRCS_L476)))
+ARTIFACTS = boot_stm32l433.o boot_stm32l452.o libstm32l433.a libstm32l452.a
 
-BOBJS_L496 = $(patsubst %.c,_out/stm32l496/%.o,$(BSRCS))
-LSRCS_L496 = startup_stm32l496xx.S $(LSRCS) 
-LOBJS_L496 = $(patsubst %.S,_out/stm32l496/%.o,$(filter-out %.c,$(LSRCS_L496))) $(patsubst %.c,_out/stm32l496/%.o,$(filter-out %.S,$(LSRCS_L496)))
+.PHONY: all install clean
+all: $(ARTIFACTS)
 
-all:: boot_stm32l432.o boot_stm32l433.o boot_stm32l452.o boot_stm32l476.o boot_stm32l496.o libstm32l432.a libstm32l433.a libstm32l452.a libstm32l476.a  libstm32l496.a
-
-install: all
-	cp *.a *.o ../Lib
-
-boot_stm32l432.o:: $(BOBJS_L432)
-	$(LD) -r -o $@ $^
-
-libstm32l432.a:: $(LOBJS_L432)
-	$(AR) rcs $@ $^
-
-_out/stm32l432/%.o: %.c
-	-@mkdir -p $(dir $@)
-	$(CC) -DSTM32L432xx $(CFLAGS) -c $< -o $@
-
-_out/stm32l432/%.o: %.S
-	-@mkdir -p $(dir $@)
-	$(CC) -DSTM32L432xx $(ASFLAGS) -c $< -o $@
-
+install: $(ARTIFACTS)
+	cp $^ ../Lib/
 
 boot_stm32l433.o:: $(BOBJS_L433)
 	$(LD) -r -o $@ $^
@@ -157,49 +133,10 @@ _out/stm32l452/%.o: %.S
 	-@mkdir -p $(dir $@)
 	$(CC) -DSTM32L452xx $(ASFLAGS) -c $< -o $@
 
+clean:
+	rm -rf $(ARTIFACTS) _out
 
-boot_stm32l476.o:: $(BOBJS_L476)
-	$(LD) -r -o $@ $^
-
-libstm32l476.a:: $(LOBJS_L476)
-	$(AR) rcs $@ $^
-
-_out/stm32l476/%.o: %.c
-	-@mkdir -p $(dir $@)
-	$(CC) -DSTM32L476xx $(CFLAGS) -c $< -o $@
-
-_out/stm32l476/%.o: %.S
-	-@mkdir -p $(dir $@)
-	$(CC) -DSTM32L476xx $(ASFLAGS) -c $< -o $@
-
-
-boot_stm32l496.o:: $(BOBJS_L496)
-	$(LD) -r -o $@ $^
-
-libstm32l496.a:: $(LOBJS_L496)
-	$(AR) rcs $@ $^
-
-_out/stm32l496/%.o: %.c
-	-@mkdir -p $(dir $@)
-	$(CC) -DSTM32L496xx $(CFLAGS) -c $< -o $@
-
-_out/stm32l496/%.o: %.S
-	-@mkdir -p $(dir $@)
-	$(CC) -DSTM32L496xx $(ASFLAGS) -c $< -o $@
-
-clean::
-	rm -rf boot_stm32l432.o boot_stm32l433.o boot_stm32l452.o boot_stm32l476.o boot_stm32l496.o libstm32l432.a libstm32l433.a libstm32l452.a libstm32l476.a libstm32l496.a _out
-
--include $(BOBJS_L432:.o=.d)
 -include $(BOBJS_L433:.o=.d)
 -include $(BOBJS_L452:.o=.d)
--include $(BOBJS_L476:.o=.d)
--include $(BOBJS_L496:.o=.d)
-
--include $(LOBJS_L432:.o=.d)
 -include $(LOBJS_L433:.o=.d)
 -include $(LOBJS_L452:.o=.d)
--include $(LOBJS_L476:.o=.d)
--include $(LOBJS_L496:.o=.d)
-
-

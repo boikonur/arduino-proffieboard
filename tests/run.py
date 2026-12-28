@@ -16,6 +16,22 @@ ROOT = TESTS.parent
 BOARDS = {1: 'Proffieboard-L433CC', 2: 'ProffieboardV2-L433CC', 3: 'ProffieboardV3-L452RE'}
 
 
+def check_board_package():
+    properties = dict(line.split('=', 1) for line in (ROOT / 'boards.txt').read_text().splitlines()
+                      if '=' in line and not line.startswith('#'))
+    models = {key.split('.')[0] for key in properties if key.endswith('.name')}
+    assert models == set(BOARDS.values()), f'Unexpected Arduino board list: {models}'
+    variants = ROOT / 'variants'
+    selected = {properties[model + '.build.variant'] for model in models}
+    assert len(selected) == len(models)
+    assert selected == {p.name for p in variants.iterdir() if p.is_dir()}
+    for model in models:
+        variant = variants / properties[model + '.build.variant']
+        for setting in ('.build.ldscript', '.build.openocdscript'):
+            file = variant / properties[model + setting]
+            assert file.is_file(), f'{model} references a missing file: {file}'
+
+
 def boundaries(gcc, out, board):
     """Measure the real script overhead, then vary a RAM initializer by one byte."""
     variant = ['STM32L433CC-Proffieboard', 'STM32L433CC-ProffieboardV2',
@@ -83,6 +99,7 @@ def main():
     args = parser.parse_args()
     if not __debug__:
         parser.error('Assertions must be enabled')
+    check_board_package()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     gcc = args.gcc.resolve()
