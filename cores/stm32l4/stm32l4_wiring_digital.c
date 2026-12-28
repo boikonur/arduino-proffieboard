@@ -36,7 +36,7 @@
 void pinMode( uint32_t ulPin, uint32_t ulMode )
 {
     // Handle the case the pin isn't usable as PIO
-    if ( g_APinDescription[ulPin].GPIO == NULL )
+    if (ulPin >= NUM_TOTAL_PINS || g_APinDescription[ulPin].GPIO == NULL)
     {
 	return ;
     }
@@ -78,7 +78,7 @@ void pinMode( uint32_t ulPin, uint32_t ulMode )
 void digitalWrite( uint32_t ulPin, uint32_t ulVal )
 {
     // Handle the case the pin isn't usable as PIO
-    if ( g_APinDescription[ulPin].GPIO == NULL )
+    if (ulPin >= NUM_TOTAL_PINS || g_APinDescription[ulPin].GPIO == NULL)
     {
 	return ;
     }
@@ -99,7 +99,7 @@ void digitalWrite( uint32_t ulPin, uint32_t ulVal )
 int digitalRead( uint32_t ulPin )
 {
     // Handle the case the pin isn't usable as PIO
-    if ( g_APinDescription[ulPin].GPIO == NULL )
+    if (ulPin >= NUM_TOTAL_PINS || g_APinDescription[ulPin].GPIO == NULL)
     {
 	return LOW ;
     }

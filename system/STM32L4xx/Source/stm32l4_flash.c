@@ -104,12 +104,22 @@ bool stm32l4_flash_unlock(void)
 
     __set_PRIMASK(primask);
 
-    return !!(FLASH->CR & FLASH_CR_LOCK);
+    return !(FLASH->CR & FLASH_CR_LOCK);
 }
 
 void stm32l4_flash_lock(void)
 {
     FLASH->CR |= FLASH_CR_LOCK;
+}
+
+/* The EEPROM backend can use the physical tail above the sketch's FLASHEND.
+ * Neither caller may write the application image or exceed the device size.
+ */
+static bool stm32l4_flash_range(uint32_t address, uint32_t count)
+{
+    extern uint32_t __FlashBase;
+    uint32_t limit = FLASH_BASE + stm32l4_flash_size();
+    return count && address >= (uint32_t)&__FlashBase && address < limit && count <= limit - address;
 }
 
 bool stm32l4_flash_erase(uint32_t address, uint32_t count)
@@ -122,7 +132,8 @@ bool stm32l4_flash_erase(uint32_t address, uint32_t count)
 #endif /* defined(STM32L476xx) || defined(STM32L496xx) */
     uint32_t primask, flash_acr;
 
-    if (FLASH->CR & FLASH_CR_LOCK)
+    if ((address & 2047) || (count & 2047) || !stm32l4_flash_range(address, count) ||
+        (FLASH->CR & FLASH_CR_LOCK))
     {
 	return false;
     }
@@ -177,7 +188,8 @@ bool stm32l4_flash_program(uint32_t address, const uint8_t *data, uint32_t count
     bool success = true;
     uint32_t primask, flash_acr, chunk;
 
-    if (FLASH->CR & FLASH_CR_LOCK)
+    if (!data || (address & 7) || (count & 7) || !stm32l4_flash_range(address, count) ||
+        (FLASH->CR & FLASH_CR_LOCK))
     {
 	return false;
     }

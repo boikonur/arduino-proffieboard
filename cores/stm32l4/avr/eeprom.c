@@ -42,7 +42,8 @@
 #define EEPROM_FLASH_SIZE    1024
 #define EEPROM_FLASH_BANK    8192
 
-static const uint8_t *eeprom_flash_data = NULL;
+/* The Proffieboard linker scripts detect this archive member even under LTO. */
+static const uint8_t *eeprom_flash_data __attribute__((used, section(".bss.eeprom")));
 
 uint32_t eeprom_flash_bottom;
 uint32_t eeprom_flash_top;
@@ -50,12 +51,30 @@ uint32_t eeprom_flash_slot;
 uint32_t eeprom_flash_limit;
 
 
-static void eeprom_flash_initialize(void)
+static bool eeprom_flash_initialize(void)
 {
     uint32_t sequence_1, sequence_2;
     uint8_t wdata[16];
 
-    eeprom_flash_data = (const uint8_t*)FLASH_BASE + stm32l4_flash_size() - 2*EEPROM_FLASH_BANK;
+    if (eeprom_flash_data)
+    {
+        return true;
+    }
+
+    uint32_t size = stm32l4_flash_size();
+    if (size < 2 * EEPROM_FLASH_BANK)
+    {
+        return false;
+    }
+    uint32_t address = FLASH_BASE + size - 2 * EEPROM_FLASH_BANK;
+#ifdef PROFFIEBOARD_VERSION
+    extern uint32_t __FlashLimit;
+    if (address != (uint32_t)&__FlashLimit)
+    {
+        return false;
+    }
+#endif
+    eeprom_flash_data = (const uint8_t*)address;
 
     sequence_1 = 0;
     sequence_2 = 0;
@@ -92,9 +111,10 @@ static void eeprom_flash_initialize(void)
 
     if ((sequence_1 == 0) && (sequence_2 == 0))
     {
-	stm32l4_flash_unlock();
-
-        stm32l4_flash_erase((uint32_t)eeprom_flash_data, EEPROM_FLASH_BANK);
+        if (!stm32l4_flash_unlock() || !stm32l4_flash_erase(address, EEPROM_FLASH_BANK))
+        {
+            goto failed;
+        }
 
 	wdata[ 0] = (uint8_t)(1 >>  0);
 	wdata[ 1] = (uint8_t)(1 >>  8);
@@ -113,7 +133,10 @@ static void eeprom_flash_initialize(void)
 	wdata[14] = (uint8_t)(EEPROM_FLASH_MAGIC_2 >> 16);
 	wdata[15] = (uint8_t)(EEPROM_FLASH_MAGIC_2 >> 24);
 
-	stm32l4_flash_program((uint32_t)eeprom_flash_data + 1*EEPROM_FLASH_BANK - 16, &wdata[0], 16);
+        if (!stm32l4_flash_program(address + EEPROM_FLASH_BANK - 16, wdata, 16))
+        {
+            goto failed;
+        }
 
 	stm32l4_flash_lock();
 
@@ -149,6 +172,12 @@ static void eeprom_flash_initialize(void)
 	    eeprom_flash_slot += 8;
 	}
     }
+    return true;
+
+failed:
+    stm32l4_flash_lock();
+    eeprom_flash_data = NULL;
+    return false;
 }
 
 static void eeprom_flash_read(uint32_t offset, uint8_t *data)
@@ -156,11 +185,6 @@ static void eeprom_flash_read(uint32_t offset, uint8_t *data)
     uint32_t index, slot;
 
     offset &= (EEPROM_FLASH_SIZE-1);
-
-    if (eeprom_flash_data == NULL)
-    {
-	eeprom_flash_initialize();
-    }
 
     for (slot = eeprom_flash_slot - 8; slot >= eeprom_flash_top; slot -= 8)
     {
@@ -183,19 +207,17 @@ static void eeprom_flash_read(uint32_t offset, uint8_t *data)
     data[3] = eeprom_flash_data[eeprom_flash_bottom +offset +3];
 }
 
-static void eeprom_flash_write(uint32_t offset, const uint8_t *data)
+static bool eeprom_flash_write(uint32_t offset, const uint8_t *data)
 {
     uint32_t soffset, sbottom, sequence;
     uint8_t wdata[16];
 
     offset &= (EEPROM_FLASH_SIZE-1);
 
-    if (eeprom_flash_data == NULL)
+    if (!stm32l4_flash_unlock())
     {
-	eeprom_flash_initialize();
+        goto failed;
     }
-
-    stm32l4_flash_unlock();
 
     if (eeprom_flash_slot != eeprom_flash_limit)
     {
@@ -208,7 +230,10 @@ static void eeprom_flash_write(uint32_t offset, const uint8_t *data)
 	wdata[6] = 0x00;
 	wdata[7] = 0x00;
 
-	stm32l4_flash_program((uint32_t)eeprom_flash_data + eeprom_flash_slot, &wdata[0], 8);
+	if (!stm32l4_flash_program((uint32_t)eeprom_flash_data + eeprom_flash_slot, &wdata[0], 8))
+	{
+	    goto failed;
+	}
 
 	eeprom_flash_slot += 8;
     }
@@ -216,7 +241,10 @@ static void eeprom_flash_write(uint32_t offset, const uint8_t *data)
     {
 	sbottom = eeprom_flash_bottom ^ EEPROM_FLASH_BANK;
 
-	stm32l4_flash_erase((uint32_t)eeprom_flash_data + sbottom, EEPROM_FLASH_BANK);
+	if (!stm32l4_flash_erase((uint32_t)eeprom_flash_data + sbottom, EEPROM_FLASH_BANK))
+	{
+	    goto failed;
+	}
 
 	for (soffset = 0; soffset < EEPROM_FLASH_SIZE; soffset += 8)
 	{
@@ -244,7 +272,10 @@ static void eeprom_flash_write(uint32_t offset, const uint8_t *data)
 		eeprom_flash_read(soffset +4, &wdata[4]);
 	    }
 	    
-	    stm32l4_flash_program((uint32_t)eeprom_flash_data +sbottom +soffset, &wdata[0], 8);
+	    if (!stm32l4_flash_program((uint32_t)eeprom_flash_data + sbottom + soffset, wdata, 8))
+	    {
+	        goto failed;
+	    }
 	}
 
 	sequence = ((eeprom_flash_data[eeprom_flash_limit +0] <<  0) |
@@ -271,7 +302,10 @@ static void eeprom_flash_write(uint32_t offset, const uint8_t *data)
 	wdata[14] = (uint8_t)(EEPROM_FLASH_MAGIC_2 >> 16);
 	wdata[15] = (uint8_t)(EEPROM_FLASH_MAGIC_2 >> 24);
 
-	stm32l4_flash_program((uint32_t)eeprom_flash_data +sbottom +EEPROM_FLASH_BANK - 16, &wdata[0], 16);
+	if (!stm32l4_flash_program((uint32_t)eeprom_flash_data +sbottom +EEPROM_FLASH_BANK - 16, &wdata[0], 16))
+	{
+	    goto failed;
+	}
 
 	eeprom_flash_bottom = sbottom;
 	eeprom_flash_top = sbottom + EEPROM_FLASH_SIZE;
@@ -280,6 +314,13 @@ static void eeprom_flash_write(uint32_t offset, const uint8_t *data)
     }
 
     stm32l4_flash_lock();
+    return true;
+
+failed:
+    stm32l4_flash_lock();
+    /* Re-scan the two banks before the next access. Never commit a failed copy. */
+    eeprom_flash_data = NULL;
+    return false;
 }
 
 uint8_t eeprom_read_byte(const uint8_t *address)
@@ -323,6 +364,13 @@ void eeprom_read_block(void *data, const void *address, uint32_t count)
     uint32_t offset, index;
     uint8_t rdata[4];
     uint8_t *d;
+
+    if (!count) return;
+    if (!eeprom_flash_initialize())
+    {
+        memset(data, 0xff, count);
+        return;
+    }
 
     d      = (uint8_t*)data;
     offset = (uint32_t)address & ~3ul;
@@ -371,6 +419,8 @@ void eeprom_write_block(const void *data, void *address, uint32_t count)
     const uint8_t *s;
     bool update;
 
+    if (!count || !eeprom_flash_initialize()) return;
+
     s      = (const uint8_t*)data;
     offset = (uint32_t)address & ~3ul;
     index  = (uint32_t)address & 3ul;
@@ -385,7 +435,7 @@ void eeprom_write_block(const void *data, void *address, uint32_t count)
 	{
 	    if (update)
 	    {
-		eeprom_flash_write(offset, &wdata[0]);
+		if (!eeprom_flash_write(offset, &wdata[0])) return;
 
 		update = false;
 	    }

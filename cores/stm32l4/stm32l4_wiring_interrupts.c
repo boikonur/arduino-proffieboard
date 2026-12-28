@@ -33,7 +33,7 @@
 
 void attachInterrupt(uint32_t pin, voidFuncPtr callback, uint32_t mode)
 {
-    if (!(g_APinDescription[pin].attr & PIN_ATTR_EXTI))
+    if (pin >= NUM_TOTAL_PINS || !(g_APinDescription[pin].attr & PIN_ATTR_EXTI))
 	return;
 
     switch (mode) {
@@ -54,7 +54,7 @@ void attachInterrupt(uint32_t pin, voidFuncPtr callback, uint32_t mode)
 
 void detachInterrupt(uint32_t pin)
 {
-    if (!(g_APinDescription[pin].attr & PIN_ATTR_EXTI))
+    if (pin >= NUM_TOTAL_PINS || !(g_APinDescription[pin].attr & PIN_ATTR_EXTI))
 	return;
 
     stm32l4_exti_notify(&stm32l4_exti, g_APinDescription[pin].pin, EXTI_CONTROL_DISABLE, NULL, NULL);

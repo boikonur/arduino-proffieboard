@@ -90,7 +90,7 @@ void SPIClass::end()
 
 void SPIClass::usingInterrupt(uint32_t pin)
 {
-    if (!(g_APinDescription[pin].attr & PIN_ATTR_EXTI)) {
+    if (pin >= NUM_TOTAL_PINS || !(g_APinDescription[pin].attr & PIN_ATTR_EXTI)) {
 	return;
     }
 
@@ -99,7 +99,7 @@ void SPIClass::usingInterrupt(uint32_t pin)
 
 void SPIClass::notUsingInterrupt(uint32_t pin)
 {
-    if (!(g_APinDescription[pin].attr & PIN_ATTR_EXTI)) {
+    if (pin >= NUM_TOTAL_PINS || !(g_APinDescription[pin].attr & PIN_ATTR_EXTI)) {
 	return;
     }
 
