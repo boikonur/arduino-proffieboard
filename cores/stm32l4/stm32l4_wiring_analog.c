@@ -76,12 +76,14 @@ uint32_t analogRead(uint32_t pin)
 {
     uint32_t channel, input;
 
-    if ( pin < A0 )
+#ifndef PROFFIEBOARD_VERSION
+    if (pin < A0)
     {
-	pin += A0 ;
+        pin += A0;
     }
+#endif
 
-    if ( !(g_APinDescription[pin].attr & PIN_ATTR_ADC) )
+    if (pin >= NUM_TOTAL_PINS || !(g_APinDescription[pin].attr & PIN_ATTR_ADC))
     {
 	return 0;
     }
@@ -129,7 +131,7 @@ void analogWriteFrequency(uint32_t pin, uint32_t frequency)
 {
     uint32_t instance, carrier, modulus, divider;
 
-    if (g_APinDescription[pin].GPIO == NULL)
+    if (pin >= NUM_TOTAL_PINS || g_APinDescription[pin].GPIO == NULL)
     {
 	return;
     }
@@ -174,7 +176,7 @@ void analogWriteRange(uint32_t pin, uint32_t range)
 {
     uint32_t instance, carrier, modulus, divider;
 
-    if (g_APinDescription[pin].GPIO == NULL)
+    if (pin >= NUM_TOTAL_PINS || g_APinDescription[pin].GPIO == NULL)
     {
 	return;
     }
@@ -225,7 +227,7 @@ void analogWrite(uint32_t pin, uint32_t value)
     uint32_t instance, channel, carrier, modulus, divider;
 
     // Handle the case the pin isn't usable as PIO
-    if (g_APinDescription[pin].GPIO == NULL)
+    if (pin >= NUM_TOTAL_PINS || g_APinDescription[pin].GPIO == NULL)
     {
 	return;
     }

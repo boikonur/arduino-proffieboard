@@ -64,7 +64,7 @@ void tone(uint32_t pin, uint32_t frequency, uint32_t duration)
 	return;
     }
 
-    if ( g_APinDescription[pin].GPIO == NULL ) {
+    if (pin >= NUM_TOTAL_PINS || g_APinDescription[pin].GPIO == NULL) {
 	return ;
     }
 

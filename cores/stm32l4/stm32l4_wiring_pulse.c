@@ -62,7 +62,7 @@ static inline __attribute__((optimize("O3"),always_inline)) uint32_t countPulseI
  * before the start of the pulse. */
 uint32_t pulseIn(uint32_t pin, uint32_t state, uint32_t timeout)
 {
-    if (g_APinDescription[pin].GPIO == NULL)
+    if (pin >= NUM_TOTAL_PINS || g_APinDescription[pin].GPIO == NULL)
     {
 	return 0;
     }
