@@ -118,6 +118,17 @@ def exercise(elf, sym, board, flash, ram, bank):
 
     count, first, last = {1: (40, 11, 13), 2: (27, 4, 10), 3: (34, 7, 3)}[board]
     assert call('probeAliases')
+    if board == 3:
+        # A nonzero power field alone does not mean the card selected high speed.
+        response = RAM + 0x3000
+        for current, group, length, accepted in ((200, 0x01, 64, True), (200, 0xa1, 64, True),
+                                                 (200, 0x00, 64, False), (200, 0x0f, 64, False),
+                                                 (0, 0x01, 64, False), (200, 0x01, 63, False)):
+            data = bytearray(64)
+            data[:2] = current.to_bytes(2, 'big')
+            data[16] = group
+            cpu.mem_write(response, bytes(data))
+            assert call('stm32l4_sdmmc_high_speed_selected', response, length) == accepted
     assert call('probePin', 0) == 1 << first
     assert call('probePin', count - 1) == 1 << last
     for pin in (count, 255, 0xffffffff):

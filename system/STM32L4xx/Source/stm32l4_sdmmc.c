@@ -173,6 +173,14 @@ static inline __attribute__((optimize("O3"),always_inline)) uint32_t stm32l4_sdm
     return mask & (0xffffffff >> (32 - width));
 }
 
+/* CMD6 mode 1 reports maximum current in bits 511:496 (zero means error).
+ * Function group 1 in bits 379:376 must confirm the requested bus speed. */
+bool stm32l4_sdmmc_high_speed_selected(const uint8_t *response, uint32_t count)
+{
+    return count == 64 && stm32l4_sdmmc_slice(response, 512, 496, 16) != 0 &&
+           stm32l4_sdmmc_slice(response, 512, 376, 4) == 1;
+}
+
 static bool stm32l4_sdmmc_detect(stm32l4_sdmmc_t *sdmmc);
 static void stm32l4_sdmmc_select(stm32l4_sdmmc_t *sdmmc);
 static void stm32l4_sdmmc_deselect(stm32l4_sdmmc_t *sdmmc);
@@ -1305,7 +1313,7 @@ static int stm32l4_sdmmc_reset(stm32l4_sdmmc_t *sdmmc, uint32_t media)
 		{
 		    status = stm32l4_sdmmc_receive(sdmmc, SD_CMD_SWITCH_FUNC, 0x80fffff1, data, 64, &count, STM32L4_SDMMC_CONTROL_STOP);
 		    
-		    if ((status == F_NO_ERROR) && (count == 64) && stm32l4_sdmmc_slice(data, 512, 496, 16))
+		    if ((status == F_NO_ERROR) && stm32l4_sdmmc_high_speed_selected(data, count))
 		    {
 			stm32l4_sdmmc_mode(sdmmc, STM32L4_SDMMC_MODE_DATA_TRANSFER_WIDE_HS);
 		    }

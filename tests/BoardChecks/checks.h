@@ -9,7 +9,12 @@ static_assert(DOSFS_SDCARD == 1, "V2 SD bus");
 static_assert(BUTTON == 21 && ATN == 12 && SDA == 7 && SCL == 25, "V2 controls");
 static_assert(PIN_SERIAL2_RX == 26 && PIN_SERIAL2_TX == 25, "V2 UART");
 #elif PROFFIEBOARD_VERSION == 3
-static_assert(DOSFS_SDCARD == 2, "V3 default SD bus");
+#include <stm32l4_sdmmc.h>
+#ifdef TEST_LEGACY_SDSPI
+static_assert(DOSFS_SDCARD == 2, "V3 saved sdspi selection");
+#else
+static_assert(DOSFS_SDCARD == 3, "V3 default SD bus");
+#endif
 static_assert(BUTTON == 11 && ATN == 30 && SDA == 18 && SCL == 19, "V3 controls");
 static_assert(LED_BUILTIN == 26 && DAC0 == 6, "V3 LED and DAC");
 static_assert(PIN_SERIAL3_RX == 16 && PIN_SERIAL3_TX == 17, "V3 UART");

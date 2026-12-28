@@ -134,13 +134,15 @@ def main():
             if args.proffieos:
                 cases.append((args.proffieos.resolve(), ''))
                 if board == 3:
-                    cases.append((args.proffieos.resolve(), 'dosfs=sdmmc1'))
+                    cases.append((args.proffieos.resolve(), 'dosfs=sdmmc'))
             for index, (sketch, opts) in enumerate(cases):
                 name = sketch.name
                 key = f'v{board}-{index}-{name}'
                 folder = out / key
                 fqbn = 'local:stm32l4:' + model + (':' + opts if opts else '')
-                result = subprocess.run([*cmd, '--fqbn', fqbn, '--build-path', folder, sketch],
+                flags = (['--build-property', 'compiler.cpp.extra_flags=-DTEST_LEGACY_SDSPI']
+                         if opts == 'dosfs=sdspi' else [])
+                result = subprocess.run([*cmd, *flags, '--fqbn', fqbn, '--build-path', folder, sketch],
                                         env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                         text=True, errors='replace')
                 log = result.stdout
