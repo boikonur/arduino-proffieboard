@@ -75,8 +75,8 @@ SECTIONS
    {
        KEEP(*(.boot_isr_vector))
        KEEP(*(.bootcode .bootcode*))
-       KEEP(boot_stm32l433.o(.text .text*))
-       KEEP(boot_stm32l433.o(.rodata .rodata*))
+       KEEP(boot_stm32l452.o(.text .text*))
+       KEEP(boot_stm32l452.o(.rodata .rodata*))
        KEEP(*(.iap_prefix));
        . = 1024;
    } > FLASH

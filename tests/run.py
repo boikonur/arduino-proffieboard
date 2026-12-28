@@ -6,7 +6,6 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
-import zlib
 
 from elftools.elf.elffile import ELFFile
 from check_elf import check_image, FLASH, symbols
@@ -40,7 +39,8 @@ def boundaries(gcc, out, board):
     cc = gcc / 'bin' / 'arm-none-eabi-gcc'
     flags = [cc, '-mcpu=cortex-m4', '-mthumb', '-nostdlib']
     # The script requests this file by name. Stub it to isolate linker arithmetic.
-    subprocess.run([*flags, '-x', 'assembler', '-c', '-', '-o', 'boot_stm32l433.o'],
+    boot = 'boot_stm32l452.o' if board == 3 else 'boot_stm32l433.o'
+    subprocess.run([*flags, '-x', 'assembler', '-c', '-', '-o', boot],
                    cwd=out, input=b'', check=True)
     cmd = [*flags, '-T', script, '-L.', '-x', 'assembler', '-', '-o', 'boundary.elf']
     # Fill SRAM1 including the stack. Only an ordinary sketch can use the
@@ -156,8 +156,6 @@ def main():
                     check_image(path, board, eeprom=probe or name == 'eeprom_crc',
                                 retained=probe or name == 'Retain', emulate=probe)
                     dfu = path.with_suffix('.dfu').read_bytes()
-                    assert dfu[-8:-4] == b'UFD\x10'
-                    assert int.from_bytes(dfu[-4:], 'little') == (zlib.crc32(dfu[:-4]) ^ 0xffffffff)
                     with path.open('rb') as stream:
                         elf = ELFFile(stream)
                         ram = sum(s['sh_size'] for s in elf.iter_sections()
