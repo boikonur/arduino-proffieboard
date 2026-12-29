@@ -116,6 +116,21 @@ measured worst case plus margin. A larger ring costs two bytes per 16-bit
 mono sample per stream. Verify missing samples as well as DMA faults.
 See [write stalls and audio playback](MAINTENANCE.md#write-stalls-and-audio-playback).
 
+For a ProffieOS writer that must share the card with the mixer, prepare the
+destination file before starting playback. During playback, overwrite space
+that already belongs to that file. Keep each SD lock short. Start with 4 KiB
+requests and check the actual time on the target card. After releasing the
+outermost lock, request a refill before taking the next lock. ProffieOS 8.10
+already uses this pattern in [PlayInDir](https://github.com/profezzorn/ProffieOS/blob/3c991a7ff224b3e486402efcb9f724b517921488/sound/buffered_wav_player.h#L31-L41).
+Keep the refill request outside filesystem operations and interrupt handlers.
+Check final flush and close errors under the same ownership rules.
+
+On STM32L4 the [8.10 WAV reader](https://github.com/profezzorn/ProffieOS/blob/3c991a7ff224b3e486402efcb9f724b517921488/common/lsfs.h#L365-L378)
+uses ordinary reads even for OpenFast. A single prefetched stream can
+continue CMD18. Alternating files or writing interrupts that stream.
+The [full mixer tests](MAINTENANCE.md#full-proffieos-mixer) separate these
+cases. No request size guarantees a deadline on an arbitrary SD card.
+
 See [the storage cases](tests/CASES.md#storage-fault-experiments) for
 fault injection on simulated media and the physical throughput procedure.
 

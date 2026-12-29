@@ -191,13 +191,53 @@ The small ring still failed gap-free playback. The updated overwrite runs also s
 
 Across the three builds, 16 write passes totaling 256 MiB matched the host patterns after remount. Each session ended with both scratch files absent, both FATs matching the initial checksums and the original directory inventory and free count. Read-only extents included directory sectors, so compare raw hashes within a session. The board's original firmware and settings were restored and verified against a complete flash readback.
 
+## Full ProffieOS mixer
+
+[SD-14 through SD-16](tests/CASES.md#storage-fault-experiments) compare the [8530f4b baseline](https://github.com/boikonur/arduino-proffieboard/tree/8530f4b) with the [updated drivers](https://github.com/boikonur/arduino-proffieboard/commit/4f17137). The physical test used the same 80 MHz V3, four-bit bus, FAT32 card and 8 KiB clusters. An instrumented public ProffieOS 8.10 build used [SetupStandardAudio](https://github.com/profezzorn/ProffieOS/blob/3c991a7ff224b3e486402efcb9f724b517921488/sound/sound.h#L143-L177), the production WAV decoder, all seven player slots, mixer, PendSV and SAI DMA. One or two WAV files played through the amplifier. A bench command loop replaced prop startup and blade controls. Each active player kept its stock 512-sample buffer. There was no microphone recording.
+
+### Small reads
+
+The sequential path now keeps the card clock running without rewriting its control register on every continuation. It skips command setup during an existing CMD18 stream while retaining shared CRC, timeout and retry handling. The ordinary path still issues a separate request per sector.
+
+| Same 1 MiB extent, aggregate MiB/s | 24 MHz before | 24 MHz after | 48 MHz before | 48 MHz after |
+| --- | ---: | ---: | ---: | ---: |
+| 512 B sequential, 12 passes | 11.416 | 11.995 | 18.300 | 19.771 |
+| 512 B ordinary, 3 passes | 1.627 | 1.613 | 1.773 | 1.758 |
+| 32 KiB ordinary, 2 passes | 9.797 | 9.841 | 17.494 | 17.637 |
+
+The 68 reads of the complete extent all returned CRC-32 2,805,525,020. The extent was inside the first FAT, away from directory updates. Rates exclude hashing and include final sync. Median sequential call time fell from 41 to 39 µs and 25 to 23 µs. Ordinary 512-byte calls took about 2 µs longer at both speeds. The earlier raw tests used a different extent.
+
+[OpenFast on STM32L4](https://github.com/profezzorn/ProffieOS/blob/3c991a7ff224b3e486402efcb9f724b517921488/common/lsfs.h#L365-L378) uses ordinary reads. Audio and writer requests can evict each other's FAT sectors. The filesystem now remembers consecutive links it has already checked in the cached FAT16 or FAT32 sector for a read-only file. It clears the count on seek and open. The count fits in existing padding. In the four-voice RAM-disk case the player calls triggered 4 FAT reads instead of 256 and one write per FAT copy instead of 64. These are simulated metadata counts.
+
+### Playback deadlines
+
+At 44.1 kHz a full player buffer lasts 11.61 ms. A refill that arrives during an [SD lock](https://github.com/profezzorn/ProffieOS/blob/3c991a7ff224b3e486402efcb9f724b517921488/sound/audio_stream_work.h#L71-L115) can be skipped. An immediate request after unlocking cannot recover a missed deadline. The [mixer](https://github.com/profezzorn/ProffieOS/blob/3c991a7ff224b3e486402efcb9f724b517921488/sound/dynamic_mixer.h#L57-L95) can produce a full DMA buffer while an input is short. Count missing samples separately for each active voice. A short voice need not produce silence in the mixed output.
+
+The table shows missing input samples in each 16 MiB pass. Two numbers separated by a slash are the two voices. Playback without writing passed all eight controls. Each control ran for 3.2 seconds with one or two active voices.
+
+| Workload | 24 MHz before | 24 MHz after | 48 MHz before | 48 MHz after |
+| --- | ---: | ---: | ---: | ---: |
+| Grow, 16 KiB, one voice | 2,172 | 412 | 236 | 280 |
+| Overwrite, 16 KiB, one voice | 7,160 | 0 | 0 | 0 |
+| Overwrite, 16 KiB, one voice, request refill | 752 | 60 | 2,832 | 0 |
+| Overwrite, 16 KiB, two voices | 0 / 0 | 0 / 0 | 1,220 / 1,220 | 1,924 / 1,848 |
+| Overwrite, 16 KiB, two voices, request refill | 0 / 0 | 0 / 0 | 4,460 / 4,444 | 0 / 0 |
+| Overwrite, 4 KiB, two voices, request refill | 0 / 0 | 0 / 0 | 0 / 0 | 2,480 / 2,480 |
+| Grow, 4 KiB, two voices, request refill | 412 / 412 | 1,100 / 988 | 192 / 192 | 192 / 184 |
+
+The updated 4 KiB overwrite had two more passes at each speed. At 24 MHz all three passed. At 48 MHz the longest writes took 65.551, 6.311 and 10.252 ms. The second pass had no gaps and the third missed 16 samples on one voice during a read. Timing varies even on the same card. The longest baseline write reached 121.145 ms. A refill request after unlock and smaller writes cannot guarantee uninterrupted playback.
+
+Every growth pass missed samples. Prepare files in advance and defer optional writes during playback. When overlap is necessary, [measure the refill budget on the target card](TECHNICAL.md#sd-cards-and-file-io). No buffer sizes, clock defaults or ProffieOS configuration changed.
+
+All 32 write passes, including four extra repeats on the updated core, matched the 512 MiB of expected data after remount. Both WAV files and the write file were verified before removal. Root inventory, FAT checksums and free space returned to their starting values. There were no SAI, DMA, enqueue or short file-read errors. The complete original flash image and application settings were restored and verified.
+
 ## Next work in order
 
 | Priority and owner | Next change or investigation | Acceptance and rollback |
 | --- | --- | --- |
 | P0 · host tools | Check the native bundled tool's actual listing on every host and MCU family. The launchers reject unknown layouts and older V3 stubs using the L433 stack. Rebuild the full image with this fork. | Run HOST-01 against recorded listings before HW-02. Stop on unknown geometry or unclear identity. Independently identify V1 and V2. A matching layout cannot detect a same-size substitute or a device swap after the scan. |
 | P0 · USB bench | Verify suspend on an enumerated host, then physical removal during queued transfers. Compare throughput, interrupt latency and callbacks on both MCU families. | Run HW-02 and IO-12 through IO-14. Require recovery without a power cycle, no cross-session bytes and one release for every accepted buffer. Check audio timing under sustained writes. |
-| P0 · storage and bench | Repeat SD-09, SD-12 and SD-13 on a second card and V1/V2 SPI. Compare 512-byte latency with identical instrumentation, capture long card waits and check the full mixer under load. | Finish HW-04 with a bus capture, audio and safe USB handoff. Preserve the previous build and a checked media image for rollback. |
+| P0 · storage and bench | Repeat SD-15 and SD-16 on a second card and applicable cases on V1/V2 SPI. Investigate ordinary 512-byte latency and test deferring nonessential writes with real application workloads. | Finish HW-04 with a bus capture, audio and safe USB handoff. Preserve the previous build and a checked media image for rollback. |
 | P1 · peripherals | Confirm the Wire boundary with a second controller and bus capture. Review unused timer ownership and SAI shutdown if external clocks stop. | Run IO-15 and HW-05. Check overflow status in the callback and ensure a clean next message. |
 | P1 · packaging | Compare the two hosted reports. Rebuild a release archive in a clean environment, reconcile the source version and package index, and verify checksum, installed tools and board discovery. Check the 32-bit Linux helper and Intel macOS binaries on supported hosts. | Run PKG-01 through PKG-03 on the distribution itself. A source build cannot certify the release archive. Keep the previous package available until the candidate passes. |
 
