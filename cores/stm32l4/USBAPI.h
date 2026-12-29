@@ -92,12 +92,16 @@ struct __attribute__((packed)) WebUSBLandingPage {
   char url[LEN];
 };
 
-// For internal use
-#define SetWebUSBLandingPage2(HTTPS, STR, ATTRS)				\
-WebUSBLandingPage<sizeof(STR)> WEBUSB_landingpage ATTRS = { sizeof(STR) - sizeof("") + 3, 3, HTTPS, STR }
+// Keep the weak symbol's type independent of the sketch's URL length.
+#define SetWebUSBLandingPage2(HTTPS, STR, ATTRS)                            \
+static const WebUSBLandingPage<sizeof(STR)> WEBUSB_landingpage = {          \
+  sizeof(STR) - 1 + 3, 3, HTTPS, STR                                        \
+};                                                                          \
+extern "C" const uint8_t * const WEBUSB_url_descriptor ATTRS =               \
+  reinterpret_cast<const uint8_t *>(&WEBUSB_landingpage)
 
-// Use this one
-#define SetWebUSBLandingPage(HTTPS, STR)  SetWebUsbLandingPate2(HTTPS,STR,ATTRS)
+// Use at file scope. Omit the scheme from STR for HTTP (0) or HTTPS (1).
+#define SetWebUSBLandingPage(HTTPS, STR) SetWebUSBLandingPage2(HTTPS, STR, )
 
 #endif
 
@@ -273,7 +277,7 @@ extern MouseClass Mouse;
 #define KEY_F6			0xC7
 #define KEY_F7			0xC8
 #define KEY_F8			0xC9
-#define KEY_F9			xCA
+#define KEY_F9			0xCA
 #define KEY_F10			0xCB
 #define KEY_F11			0xCC
 #define KEY_F12			0xCD

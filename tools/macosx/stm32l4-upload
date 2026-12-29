@@ -1,21 +1,73 @@
 #!/bin/bash
 
-TOOLDIR=$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd)
+dfu="$(dirname "$0")/dfu-util"
+if [[ $# != 3 || -z "$1" || -z "$2" || ! -f "$3" ]]; then
+    echo "Expected a VID, PID and existing DFU image. Got '$3'." >&2
+    exit 2
+fi
 
-RETRIES=10
-
-while [ $RETRIES -gt 0 ]
-do
-    if [ "$($TOOLDIR/dfu-util -l 2>/dev/null | grep 0483:df11)" != "" ]
-    then
-      $TOOLDIR/dfu-util -d $1:$2,0x0483:0xdf11 -a 0 -s 0x08000000:leave -D $3
-      echo "OK"
-      exit 0
+# Probe only DFU mode, alternate 0. An STM32 lists several alternates.
+shopt -s nocasematch
+remaining=..........
+printf 'Waiting for DFU ['
+while :; do
+    listing=$("$dfu" -l -d ,0483:df11 -a 0) || {
+        status=$?
+        echo '] device scan failed' >&2
+        exit "$status"
+    }
+    devices=0
+    while IFS= read -r line; do
+        [[ "$line" == 'Found DFU: [0483:df11]'* ]] || continue
+        if [[ ! "$line" =~ ,[[:space:]]*alt=([0-9]+), ]]; then
+            echo '] missing DFU alternate setting' >&2
+            exit 1
+        fi
+        if [[ "${BASH_REMATCH[1]}" == 0 ]]; then
+            target=$line
+            ((devices += 1))
+        fi
+    done <<< "$listing"
+    if ((devices > 1)); then
+        echo '] multiple STM32 DFU devices found. Connect only the target board.' >&2
+        exit 1
     fi
-    echo $RETRIES
-    RETRIES=$[$RETRIES -1];
-    sleep 1;
+    if ((devices == 1)); then break; fi
+    if [[ -z "$remaining" ]]; then
+        echo '] timed out waiting for STM32 DFU (0483:df11)' >&2
+        exit 1
+    fi
+    printf '#'
+    remaining=${remaining:1}
+    sleep 1
 done
+# A small V3 image can fit on an L433. Check the reset stub's initial
+# stack pointer against the ROM's flash layout, independently of file size.
+layout='name="@Internal Flash[[:space:]]*/0x08000000/0*(128|256)\*0*2Kg[[:space:]]*"'
+if [[ ! "$target" =~ $layout ]]; then
+    echo '] unsupported internal flash layout' >&2
+    exit 1
+fi
+pages=${BASH_REMATCH[1]}
+vectors=$(od -An -tx1 -N8 < "$3") || exit 2
+vectors=${vectors//[[:space:]]/}
+bytes=$(wc -c < "$3") || exit 2
+case "$pages:${vectors:0:8}" in
+    128:00c00020) limit=262144 ;;
+    256:00800220) limit=507904 ;; # Reserve the final 16 KiB on V3.
+    *) echo '] firmware and target flash do not match' >&2; exit 1 ;;
+esac
+# Full DFU includes a 1 KiB stub with a Thumb reset handler, application
+# vectors and a 16-byte suffix. An IAP reset address lies outside the stub.
+if ((bytes < 1048 || bytes > limit + 16)); then
+    echo '] invalid full DFU image length' >&2
+    exit 2
+fi
+if [[ ! "${vectors:8}" =~ ^[[:xdigit:]][13579bdf]0[0-3]0008$ ]]; then
+    echo '] expected a full DFU image with a boot stub' >&2
+    exit 2
+fi
+printf '%s] ready\n' "$remaining"
 
-echo "FAIL"
-exit 0
+# The DFU suffix contains the runtime VID/PID. Let the device report its transfer size.
+exec "$dfu" -d "$1:$2,0x0483:0xdf11" -a 0 -s 0x08000000:leave -D "$3"

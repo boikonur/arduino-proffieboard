@@ -90,7 +90,7 @@ void SPIClass::end()
 
 void SPIClass::usingInterrupt(uint32_t pin)
 {
-    if (!(g_APinDescription[pin].attr & PIN_ATTR_EXTI)) {
+    if (pin >= NUM_TOTAL_PINS || !(g_APinDescription[pin].attr & PIN_ATTR_EXTI)) {
 	return;
     }
 
@@ -99,7 +99,7 @@ void SPIClass::usingInterrupt(uint32_t pin)
 
 void SPIClass::notUsingInterrupt(uint32_t pin)
 {
-    if (!(g_APinDescription[pin].attr & PIN_ATTR_EXTI)) {
+    if (pin >= NUM_TOTAL_PINS || !(g_APinDescription[pin].attr & PIN_ATTR_EXTI)) {
 	return;
     }
 
@@ -165,6 +165,8 @@ void SPIClass::setBitOrder(BitOrder bitOrder)
     
 	_selected = false;
     }
+
+    _bitOrder = bitOrder;
 }
 
 void SPIClass::setDataMode(uint8_t dataMode)
@@ -216,7 +218,7 @@ void SPIClass::detachInterrupt()
 
 bool SPIClass::transfer(const void *txBuffer, void *rxBuffer, size_t count, void(*callback)(void))
 {
-    if (!stm32l4_spi_done(_spi)) {
+    if (!count || !stm32l4_spi_done(_spi)) {
 	return false;
     }
 
@@ -297,6 +299,10 @@ bool SPIClass::isEnabled(void)
     
 void SPIClass::_exchangeSelect(struct _stm32l4_spi_t *spi, const uint8_t *txData, uint8_t *rxData, size_t count) 
 {
+    if (!count) {
+	return;
+    }
+
     SPIClass *spi_class = reinterpret_cast<class SPIClass*>(spi->context);
     uint32_t option, clock, divide;
 

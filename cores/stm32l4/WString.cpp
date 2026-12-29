@@ -657,14 +657,14 @@ void String::replace(const String& find, const String& replace)
 		char *writeTo = buffer;
 		while ((foundAt = strstr(readFrom, find.buffer)) != NULL) {
 			unsigned int n = foundAt - readFrom;
-			memcpy(writeTo, readFrom, n);
+			memmove(writeTo, readFrom, n);
 			writeTo += n;
 			memcpy(writeTo, replace.buffer, replace.len);
 			writeTo += replace.len;
 			readFrom = foundAt + find.len;
 			len += diff;
 		}
-		strcpy(writeTo, readFrom);
+		memmove(writeTo, readFrom, len - (writeTo - buffer) + 1);
 	} else {
 		unsigned int size = len; // compute size needed for result
 		while ((foundAt = strstr(readFrom, find.buffer)) != NULL) {
@@ -698,8 +698,7 @@ void String::remove(unsigned int index, unsigned int count){
 	if (count > len - index) { count = len - index; }
 	char *writeTo = buffer + index;
 	len = len - count;
-	strncpy(writeTo, buffer + index + count,len - index);
-	buffer[len] = 0;
+	memmove(writeTo, writeTo + count, len - index + 1);
 }
 
 void String::toLowerCase(void)
@@ -722,11 +721,11 @@ void String::trim(void)
 {
 	if (!buffer || len == 0) return;
 	char *begin = buffer;
-	while (isspace(*begin)) begin++;
-	char *end = buffer + len - 1;
-	while (isspace(*end) && end >= begin) end--;
-	len = end + 1 - begin;
-	if (begin > buffer) memcpy(buffer, begin, len);
+	char *end = buffer + len;
+	while (begin < end && isspace((unsigned char)*begin)) begin++;
+	while (begin < end && isspace((unsigned char)end[-1])) end--;
+	len = end - begin;
+	if (begin > buffer) memmove(buffer, begin, len);
 	buffer[len] = 0;
 }
 

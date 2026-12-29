@@ -22,10 +22,8 @@ const int frequency = 440; // frequency of square wave in Hz
 const int amplitude = 500; // amplitude of square wave
 const int sampleRate = 8000; // sample rate in Hz
 
-const int halfWavelength = (sampleRate / frequency); // half wavelength of square wave
-
-short sample = amplitude; // current sample value
-int count = 0;
+// Advance the phase once per stereo frame to avoid rounding the period.
+int phase = 0;
 
 void setup() {
   Serial.begin(9600);
@@ -39,15 +37,12 @@ void setup() {
 }
 
 void loop() {
-  if (count % halfWavelength == 0) {
-    // invert the sample every half wavelength count multiple to generate square wave
-    sample = -1 * sample;
+  short sample = phase < sampleRate / 2 ? amplitude : -amplitude;
+  I2S.write(sample);
+  I2S.write(sample);
+
+  phase += frequency;
+  if (phase >= sampleRate) {
+    phase -= sampleRate;
   }
-
-  // write the same sample twice, once for left and once for the right channel
-  I2S.write(sample);
-  I2S.write(sample);
-
-  // increment the counter for the next sample
-  count++;
 }

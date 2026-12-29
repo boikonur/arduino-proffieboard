@@ -11,7 +11,8 @@
 
 Servo myservo;  // create servo object to control a servo
 
-int potpin = 0;  // analog pin used to connect the potentiometer
+// Use an isolated bench fixture. A2 shares ID on V1/V2 and RX on V3.
+const int potpin = A2;
 int val;    // variable to read the value from the analog pin
 
 void setup() {

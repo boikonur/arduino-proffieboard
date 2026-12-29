@@ -165,12 +165,13 @@ size_t CDC_BASE::read(uint8_t *buffer, size_t size)
 
 void CDC_BASE::flush()
 {
-    if (armv7m_core_priority() <= STM32L4_USB_IRQ_PRIORITY) {
-	while ((_tx_count != 0) || (_tx_size2 != 0) || !stm32l4_usbd_cdc_done(&_usbd_cdc)) {
+    const bool poll = armv7m_core_priority() <= STM32L4_USB_IRQ_PRIORITY;
+
+    // A suspend or reset can stop USB progress while a flush is waiting.
+    while ((_usbd_cdc.state == USBD_CDC_STATE_READY) && !done()) {
+	if (poll) {
 	    stm32l4_usbd_cdc_poll(&_usbd_cdc);
-	}
-    } else {
-	while ((_tx_count != 0) || (_tx_size2 != 0) || !stm32l4_usbd_cdc_done(&_usbd_cdc)) {
+	} else {
 	    armv7m_core_yield();
 	}
     }
@@ -194,19 +195,17 @@ size_t CDC_BASE::write(const uint8_t *buffer, size_t size)
 	return 0;
     }
 
-    if (_tx_size2 != 0) {
-        if (!SHOULD_BLOCK()) {
-          return 0;
-        }
-	
-	while (_tx_size2 != 0) {
-	    armv7m_core_yield();
+    while (_tx_size2 != 0) {
+	if (!SHOULD_BLOCK()) {
+	    return 0;
 	}
+
+	armv7m_core_yield();
     }
       
     count = 0;
 
-    while (count < size) {
+    while ((count < size) && (_usbd_cdc.state == USBD_CDC_STATE_READY)) {
 
 	tx_count = CDC_TX_BUFFER_SIZE - _tx_count;
 
@@ -241,7 +240,8 @@ size_t CDC_BASE::write(const uint8_t *buffer, size_t size)
 		armv7m_core_yield();
 	    }
 
-	    tx_count = CDC_TX_BUFFER_SIZE - _tx_count;
+	    // Recheck the port state before accepting any more bytes.
+	    continue;
 	}
 
 	tx_write = _tx_write;
@@ -308,8 +308,10 @@ bool CDC_BASE::write(const uint8_t *buffer, size_t size, void(*callback)(void))
 
     if (stm32l4_usbd_cdc_done(&_usbd_cdc)) {
 	if (!stm32l4_usbd_cdc_transmit(&_usbd_cdc, _tx_data2, _tx_size2)) {
+	    _completionCallback = NULL;
 	    _tx_data2 = NULL;
 	    _tx_size2 = 0;
+	    return false;
 	}
     }
 

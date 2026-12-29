@@ -1976,7 +1976,7 @@ static int stm32l4_sdspi_write(void *context, uint32_t address, const uint8_t *d
 						      ((uint32_t)temp[2] <<  8) |
 						      ((uint32_t)temp[3] <<  0));
 
-					    if (offset >= sdspi->count)
+					    if ((offset >= sdspi->count) && ((offset - sdspi->count) <= length))
 					    {
 						offset -= sdspi->count;
 

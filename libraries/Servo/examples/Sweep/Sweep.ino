@@ -10,7 +10,7 @@
 #include <Servo.h>
 
 Servo myservo;  // create servo object to control a servo
-// twelve servo objects can be created on most boards
+// This core has MAX_SERVOS channels. Check the pin routing before attaching a servo.
 
 int pos = 0;    // variable to store the servo position
 
