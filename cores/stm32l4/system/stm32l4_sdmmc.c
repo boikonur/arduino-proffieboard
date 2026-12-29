@@ -1493,14 +1493,21 @@ static int stm32l4_sdmmc_lock(stm32l4_sdmmc_t *sdmmc, int state, uint32_t addres
 	    }
 	    else
 	    {
-		stm32l4_sdmmc_select(sdmmc);
-
 		if (sdmmc->state == STM32L4_SDMMC_STATE_READ_MULTIPLE)
 		{
-		    if ((state != STM32L4_SDMMC_STATE_READ_MULTIPLE) || (sdmmc->address != address))
+		    /* Deselect keeps the card clock running throughout CMD18.
+		     * Continue the same stream without rewriting CLKCR.
+		     */
+		    if ((state == STM32L4_SDMMC_STATE_READ_MULTIPLE) && (sdmmc->address == address))
 		    {
-			status = stm32l4_sdmmc_read_stop(sdmmc);
+			return F_NO_ERROR;
 		    }
+
+		    status = stm32l4_sdmmc_read_stop(sdmmc);
+		}
+		else
+		{
+		    stm32l4_sdmmc_select(sdmmc);
 		}
 
 		if (sdmmc->state == STM32L4_SDMMC_STATE_WRITE_MULTIPLE)
