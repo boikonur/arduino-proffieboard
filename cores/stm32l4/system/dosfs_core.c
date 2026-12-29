@@ -89,6 +89,7 @@ static int dosfs_cluster_read_uncached(dosfs_volume_t *volume, uint32_t clsno, u
 static int dosfs_cluster_read(dosfs_volume_t *volume, uint32_t clsno, uint32_t *p_clsdata);
 static int dosfs_cluster_write(dosfs_volume_t *volume, uint32_t clsno, uint32_t clsdata, int allocate);
 static int dosfs_cluster_chain_seek(dosfs_volume_t *volume, uint32_t clsno, uint32_t clscnt, uint32_t *p_clsno);
+static int dosfs_scan_free(dosfs_volume_t *volume, uint32_t clsno, uint32_t last, bool first_only, uint32_t *result);
 static int dosfs_cluster_chain_create(dosfs_volume_t *volume, uint32_t clsno, uint32_t clscnt, uint32_t *p_clsno_a, uint32_t *p_clsno_l);
 #if (DOSFS_CONFIG_SEQUENTIAL_SUPPORTED == 1)
 static int dosfs_cluster_chain_create_sequential(dosfs_volume_t *volume, uint32_t clsno, uint32_t clscnt, uint32_t *p_clsno_a, uint32_t *p_clsno_l);
@@ -3786,6 +3787,30 @@ static int dosfs_cluster_chain_create(dosfs_volume_t *volume, uint32_t clsno, ui
 		}
 	    }
 	    
+	    else
+	    {
+		/* The usual case is a free next cluster. When it is occupied,
+		 * scan the remaining FAT sectors in order instead of issuing
+		 * a separate card command for each sector.
+		 */
+		uint32_t last = (clsno_n < clsno_f) ? clsno_f - 1 : volume->last_clsno;
+		if (clsno_n < last)
+		{
+		    uint32_t next;
+		    status = dosfs_scan_free(volume, clsno_n + 1, last, true, &next);
+		    if (status != F_NO_ERROR)
+		    {
+			break;
+		    }
+		    if (next != DOSFS_CLSNO_NONE)
+		    {
+			clsno_n = next;
+			continue;
+		    }
+		    clsno_n = last;
+		}
+	    }
+
 	    clsno_n++;
 
 	    if (clsno_n > volume->last_clsno)
@@ -3793,7 +3818,7 @@ static int dosfs_cluster_chain_create(dosfs_volume_t *volume, uint32_t clsno, ui
 		clsno_n = 2; 
 	    }
 
-	    if (clsno_n == clsno_f)
+	    if ((status == F_NO_ERROR) && (clsno_n == clsno_f) && (clscnt != clscnt_a))
 	    {
 		status = F_ERR_NOMOREENTRY;
 	    }
@@ -7254,6 +7279,8 @@ static int dosfs_file_seek(dosfs_volume_t *volume, dosfs_file_t *file, uint32_t 
     int status = F_NO_ERROR;
     uint32_t clsno, clscnt, offset;
 
+    file->read_run = 0;
+
     if ((file->mode & DOSFS_FILE_MODE_WRITE) && ((file->position & ~DOSFS_BLK_MASK) != (position & ~DOSFS_BLK_MASK)))
     {
 	status = dosfs_data_cache_flush(volume, file);
@@ -8118,6 +8145,7 @@ static int dosfs_file_open(dosfs_volume_t *volume, const char *filename, uint32_
 			    {
 				file->status = F_NO_ERROR;
 				file->position = 0;
+				file->read_run = 0;
 				file->last_clsno = DOSFS_CLSNO_NONE;
 
 				if (file->first_clsno == DOSFS_CLSNO_NONE)
@@ -8257,12 +8285,62 @@ static int dosfs_file_close(dosfs_volume_t *volume, dosfs_file_t *file)
     return status;
 }
 
+/* A write to another file can evict the single FAT sector between
+ * successive audio reads. Keep only the contiguous links verified in
+ * the current sector. A read-only file excludes writers until close.
+ */
+static int dosfs_file_read_next(dosfs_volume_t *volume, dosfs_file_t *file, uint32_t *clsno, uint16_t *run)
+{
+    if (*run)
+    {
+        (*run)--;
+        (*clsno)++;
+        return F_NO_ERROR;
+    }
+
+    int status = dosfs_cluster_chain_seek(volume, *clsno, 1, clsno);
+
+#if (DOSFS_CONFIG_FAT_CACHE_ENTRIES == 1)
+    if ((status == F_NO_ERROR) && !(file->mode & DOSFS_FILE_MODE_WRITE) &&
+        (volume->type != DOSFS_VOLUME_TYPE_FAT12))
+    {
+        uint32_t slots = DOSFS_BLK_SIZE >> volume->type;
+        uint32_t block = volume->fat1_blkno + (*clsno >> (DOSFS_BLK_SHIFT - volume->type));
+
+        if (volume->fat_cache.blkno == block)
+        {
+            const void *data = volume->fat_cache.data;
+            uint32_t index = *clsno & (slots - 1);
+            uint32_t next = *clsno + 1;
+
+            while ((index < slots) && (next <= volume->last_clsno))
+            {
+                if (volume->type == DOSFS_VOLUME_TYPE_FAT16)
+                {
+                    if ((next >= DOSFS_CLSNO_RESERVED16) ||
+                        (DOSFS_FTOHS(((const uint16_t*)data)[index]) != next))
+                        break;
+                }
+                else if ((DOSFS_FTOHL(((const uint32_t*)data)[index]) & 0x0fffffff) != next)
+                    break;
+                (*run)++;
+                index++;
+                next++;
+            }
+        }
+    }
+#endif
+
+    return status;
+}
+
 static int dosfs_file_read(dosfs_volume_t *volume, dosfs_file_t *file, uint8_t *data, uint32_t count, uint32_t *p_count)
 {
     int status = F_NO_ERROR;
     dosfs_device_t *device;
     uint32_t blkno, blkno_e, blkcnt, clsno, position, total, size;
     dosfs_cache_entry_t *entry;
+    uint16_t run = file->read_run;
 
     device = DOSFS_VOLUME_DEVICE(volume);
 
@@ -8309,7 +8387,7 @@ static int dosfs_file_read(dosfs_volume_t *volume, dosfs_file_t *file, uint8_t *
 		else
 #endif /* (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1) */
 		{
-		    status = dosfs_cluster_chain_seek(volume, clsno, 1, &clsno);
+		    status = dosfs_file_read_next(volume, file, &clsno, &run);
 
 		    if (status == F_NO_ERROR)
 		    {
@@ -8372,7 +8450,7 @@ static int dosfs_file_read(dosfs_volume_t *volume, dosfs_file_t *file, uint8_t *
 			else
 #endif /* (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1) */
 			{
-			    status = dosfs_cluster_chain_seek(volume, clsno, 1, &clsno);
+			    status = dosfs_file_read_next(volume, file, &clsno, &run);
 			    
 			    if (status == F_NO_ERROR)
 			    {
@@ -8445,6 +8523,7 @@ static int dosfs_file_read(dosfs_volume_t *volume, dosfs_file_t *file, uint8_t *
         
             if (status == F_NO_ERROR)
             {
+                file->read_run = run;
                 file->position = position;
                 file->clsno = clsno;
                 file->blkno = blkno;
@@ -8962,11 +9041,13 @@ int f_hardformat(int fattype)
 
 /* Called with the volume locked. Read through the FAT cache so dirty
  * entries are visible, keeping adjacent sectors in a single card stream.
+ * The inclusive range never wraps. Return either the number of free entries
+ * or the first free cluster (zero if there is none).
  */
-static int dosfs_count_free(dosfs_volume_t *volume, uint32_t *count)
+static int dosfs_scan_free(dosfs_volume_t *volume, uint32_t clsno, uint32_t last, bool first_only, uint32_t *result)
 {
     dosfs_device_t *device = DOSFS_VOLUME_DEVICE(volume);
-    uint32_t clsno = 2, free_count = 0;
+    uint32_t found = 0;
     int status = F_NO_ERROR;
 
     volume->flags |= DOSFS_VOLUME_FLAG_FAT_SCAN;
@@ -8975,46 +9056,74 @@ static int dosfs_count_free(dosfs_volume_t *volume, uint32_t *count)
     if (volume->type == DOSFS_VOLUME_TYPE_FAT12)
     {
         /* Packed 12-bit entries can straddle sector boundaries. */
-        while (clsno <= volume->last_clsno)
+        while (clsno <= last)
         {
             uint32_t value;
             status = dosfs_cluster_read_uncached(volume, clsno++, &value);
             if (status != F_NO_ERROR)
                 break;
-            free_count += (value == DOSFS_CLSNO_FREE);
+            if (value == DOSFS_CLSNO_FREE)
+            {
+                if (first_only)
+                {
+                    found = clsno - 1;
+                    break;
+                }
+                found++;
+            }
         }
     }
     else
 #endif
     {
-        uint32_t blkno = volume->fat1_blkno;
         uint32_t per_block = DOSFS_BLK_SIZE >> volume->type;
-        uint32_t first = 2;  /* Skip the two reserved entries in sector zero. */
+        uint32_t first = clsno & (per_block - 1);
+        uint32_t blkno = volume->fat1_blkno + (clsno >> (DOSFS_BLK_SHIFT - volume->type));
 
-        while (clsno <= volume->last_clsno)
+        while (clsno <= last)
         {
             dosfs_cache_entry_t *entry;
             status = dosfs_fat_cache_read(volume, blkno++, &entry);
             if (status != F_NO_ERROR)
                 break;
 
-            uint32_t end = first + (volume->last_clsno - clsno + 1);
+            uint32_t end = first + (last - clsno + 1);
             if (end > per_block)
                 end = per_block;
 
+            uint32_t i;
             if (volume->type == DOSFS_VOLUME_TYPE_FAT16)
             {
                 const uint16_t *fat = (const uint16_t*)(const void*)entry->data;
-                for (uint32_t i = first; i < end; i++)
-                    free_count += (DOSFS_FTOHS(fat[i]) == DOSFS_CLSNO_FREE);
+                for (i = first; i < end; i++)
+                {
+                    if (DOSFS_FTOHS(fat[i]) == DOSFS_CLSNO_FREE)
+                    {
+                        if (first_only)
+                            break;
+                        found++;
+                    }
+                }
             }
             else
             {
                 const uint32_t *fat = (const uint32_t*)(const void*)entry->data;
-                for (uint32_t i = first; i < end; i++)
-                    free_count += ((DOSFS_FTOHL(fat[i]) & 0x0fffffff) == DOSFS_CLSNO_FREE);
+                for (i = first; i < end; i++)
+                {
+                    if ((DOSFS_FTOHL(fat[i]) & 0x0fffffff) == DOSFS_CLSNO_FREE)
+                    {
+                        if (first_only)
+                            break;
+                        found++;
+                    }
+                }
             }
 
+            if (i != end)
+            {
+                found = clsno + i - first;
+                break;
+            }
             clsno += end - first;
             first = 0;
         }
@@ -9025,7 +9134,7 @@ static int dosfs_count_free(dosfs_volume_t *volume, uint32_t *count)
     if (status != F_NO_ERROR)
         return status;
     if (sync_status == F_NO_ERROR)
-        *count = free_count;
+        *result = found;
     return sync_status;
 }
 
@@ -9051,7 +9160,7 @@ int f_getfreespace(F_SPACE *pspace)
 #endif /* (DOSFS_CONFIG_FSINFO_SUPPORTED == 1) */
 	{
 	    clscnt_total = volume->last_clsno - 1;
-	    status = dosfs_count_free(volume, &clscnt_free);
+	    status = dosfs_scan_free(volume, 2, volume->last_clsno, false, &clscnt_free);
 
 #if (DOSFS_CONFIG_FSINFO_SUPPORTED == 1)
 	    if (status == F_NO_ERROR)
