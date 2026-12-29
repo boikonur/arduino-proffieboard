@@ -1,31 +1,59 @@
 #ifndef DOSFS_BUFFERED_READER_H
 #define DOSFS_BUFFERED_READER_H
 #define DOSFS_BUFFERED_READER_PREFETCH 1
+#define DOSFS_BUFFERED_READER_EXTERNAL 1
 
 #include <dosfs_api.h>
 #include <limits.h>
 #include <stddef.h>
 #include <string.h>
 
+namespace dosfs_reader {
+
+// A fixed reader owns its buffer and needs no runtime size or pointer.
+template<size_t Bytes>
+struct Fixed {
+    static_assert(Bytes >= F_SECTOR_SIZE && Bytes % F_SECTOR_SIZE == 0 &&
+                  Bytes <= LONG_MAX, "Use a whole number of sectors");
+
+    alignas(4) uint8_t data[Bytes];
+    static constexpr size_t capacity = Bytes;
+    static constexpr bool reposition = false;
+    size_t index(uint32_t pos) const { return pos % Bytes; }
+    void reset(uint32_t) {}
+};
+
+struct External {
+    uint8_t *data = nullptr;
+    size_t capacity = 0;
+    uint32_t origin = 0;
+    bool reposition = false;
+
+    size_t index(uint32_t pos) const { return (pos - origin) % capacity; }
+    void reset(uint32_t offset) {
+        // Start on a fresh sector to avoid splitting the first refill.
+        origin = offset - offset % F_SECTOR_SIZE;
+        reposition = false;
+    }
+};
+
 // Forward reads in small pieces from an ordinary read-only file. Each refill
 // completes before returning, so other files can use the card between calls.
 // Owns its handle. Close before releasing the volume. Only readCached()
 // may interrupt a foreground prefetch(), on the same core.
-template<size_t Bytes>
-class DOSFSBufferedReader {
-    static_assert(Bytes >= F_SECTOR_SIZE && Bytes % F_SECTOR_SIZE == 0 &&
-                  Bytes <= LONG_MAX, "Use a whole number of sectors");
-
+template<class Buffer>
+class Reader {
 public:
-    DOSFSBufferedReader() = default;
-    DOSFSBufferedReader(const DOSFSBufferedReader&) = delete;
-    DOSFSBufferedReader& operator=(const DOSFSBufferedReader&) = delete;
-    ~DOSFSBufferedReader() { close(); }
+    Reader() = default;
+    Reader(const Reader&) = delete;
+    Reader& operator=(const Reader&) = delete;
+    ~Reader() { close(); }
 
     bool open(const char *path) {
         if (file_ || !path) return false;
         file_ = f_open(path, "r");
         if (!file_) return false;
+        buffer_.reset(0);
         length_ = static_cast<uint32_t>(f_length(file_));
         position_ = start_ = end_ = 0;
         error_ = f_error(file_);
@@ -53,6 +81,13 @@ public:
             position_ = offset;
             return true;
         }
+        if (!seekFile(offset)) return false;
+        position_ = start_ = end_ = offset;
+        return true;
+    }
+
+private:
+    bool seekFile(uint32_t offset) {
         // f_seek takes a signed long. Use EOF for large offsets.
         const uint32_t back = length_ - offset;
         int status = offset <= LONG_MAX
@@ -62,10 +97,11 @@ public:
             error_ = status;
             return false;
         }
-        position_ = start_ = end_ = offset;
+        buffer_.reset(offset);
         return true;
     }
 
+public:
     // The consumer may be a higher priority interrupt on the same core.
     // It may interrupt prefetch(), but never open, read, seek or close.
     // Do not advance on a miss or call the filesystem from this method.
@@ -80,18 +116,20 @@ public:
     // One foreground read per call. Leave the current range intact until
     // all data has arrived. Reuse only sectors the consumer has finished.
     bool prefetch() {
-        if (!file_ || error_) return false;
-        const uint32_t free = Bytes - (end_ - position());
-        const uint32_t batch = Bytes < 2048 ? Bytes : 2048;
-        if (free < batch || end_ == length_) return true;
-        return append(batch);
+        if (!file_ || error_ || !buffer_.capacity) return false;
+        // Top up even a partially free window. Waiting for a full 2 KiB
+        // batch can leave only one sector in a small shared buffer.
+        const size_t free = buffer_.capacity - (end_ - position());
+        const size_t batch = free - free % F_SECTOR_SIZE;
+        if (!batch || end_ == length_) return true;
+        return append(batch < 2048 ? batch : 2048);
     }
 
     size_t read(uint8_t *dst, size_t count) {
-        if (!file_ || !dst || error_) return 0;
+        if (!file_ || !dst || error_ || !buffer_.capacity) return 0;
         size_t copied = 0;
         while (copied < count && position_ < length_) {
-            if (position_ == end_ && !append(Bytes < 4096 ? Bytes : 4096)) break;
+            if (position_ == end_ && !append(4096)) break;
             size_t n = end_ - position_;
             if (n > count - copied) n = count - copied;
             copy(dst + copied, position_, n);
@@ -102,39 +140,70 @@ public:
 
 private:
     void copy(uint8_t *dst, uint32_t pos, size_t n) {
-        const size_t index = pos % Bytes;
-        const size_t first = n < Bytes - index ? n : Bytes - index;
-        memcpy(dst, data_ + index, first);
-        if (first < n) memcpy(dst + first, data_, n - first);
+        const size_t index = buffer_.index(pos);
+        const size_t tail = buffer_.capacity - index;
+        const size_t first = n < tail ? n : tail;
+        memcpy(dst, buffer_.data + index, first);
+        if (first < n) memcpy(dst + first, buffer_.data, n - first);
         __atomic_store_n(&position_, pos + n, __ATOMIC_RELEASE);
     }
 
     bool append(size_t limit) {
+        if (buffer_.reposition && !seekFile(end_)) return false;
         // The circular window maps file offsets directly to slots. A partial
         // sector after seek still leaves the next full sector word aligned.
-        const size_t index = end_ % Bytes;
+        const size_t index = buffer_.index(end_);
         size_t n = limit - (index % F_SECTOR_SIZE);
-        if (n > Bytes - index) n = Bytes - index;
+        if (n > buffer_.capacity - index) n = buffer_.capacity - index;
         if (n > length_ - end_) n = length_ - end_;
-        const long got = f_read(data_ + index, 1, n, file_);
+        const long got = f_read(buffer_.data + index, 1, n, file_);
         error_ = f_error(file_);
         if (error_ || got != static_cast<long>(n)) {
             if (!error_) error_ = F_ERR_READ;
             return false;
         }
         const uint32_t next = end_ + n;
-        if (next - start_ > Bytes) start_ = next - Bytes;
+        if (next - start_ > buffer_.capacity) start_ = next - buffer_.capacity;
         __atomic_store_n(&end_, next, __ATOMIC_RELEASE);
         return true;
     }
 
+protected:
     F_FILE *file_ = nullptr;
     uint32_t position_ = 0;
     uint32_t length_ = 0;
     uint32_t end_ = 0;
     uint32_t start_ = 0;
     int error_ = F_NO_ERROR;
-    alignas(4) uint8_t data_[Bytes];
+    Buffer buffer_;
+};
+
+} // namespace dosfs_reader
+
+template<size_t Bytes>
+class DOSFSBufferedReader : public dosfs_reader::Reader<dosfs_reader::Fixed<Bytes>> {};
+
+// Storage belongs to the caller. Bind a non-overlapping, word-aligned
+// slice before reading. Rebind only while all access to this reader,
+// including interrupt consumers, is excluded. No file I/O occurs in bind.
+class DOSFSExternalReader : public dosfs_reader::Reader<dosfs_reader::External> {
+public:
+    size_t capacity() const { return buffer_.capacity; }
+
+    bool bind(uint8_t *data, size_t bytes) {
+        if (!data || reinterpret_cast<uintptr_t>(data) % 4 ||
+            !bytes || bytes % F_SECTOR_SIZE || bytes > LONG_MAX) return false;
+        if (buffer_.data == data && buffer_.capacity == bytes) return true;
+
+        // A redivision can reuse every byte in the old window. Retain the
+        // logical cursor and seek only if unread bytes advanced the handle.
+        if (position_ != end_) buffer_.reposition = true;
+        else if (!buffer_.reposition) buffer_.reset(position_);
+        start_ = end_ = position_;
+        buffer_.data = data;
+        buffer_.capacity = bytes;
+        return true;
+    }
 };
 
 #endif
