@@ -42,6 +42,7 @@ I2SClass::I2SClass(struct _stm32l4_sai_t *sai, unsigned int instance, const stru
     stm32l4_sai_create(sai, instance, pins, priority, mode);
 
     _state = I2S_STATE_IDLE;
+    _width = 0;
 
     _xf_active = 0;
     _xf_pending = 0;
@@ -103,7 +104,10 @@ int I2SClass::begin(int mode, long sampleRate, int bitsPerSample, bool masterClo
 	option |= SAI_OPTION_MCK;
     }
 
-    stm32l4_sai_enable(_sai, bitsPerSample, sampleRate, option, I2SClass::_eventCallback, (void*)this, (SAI_EVENT_RECEIVE_REQUEST | SAI_EVENT_TRANSMIT_REQUEST));
+    if (!stm32l4_sai_enable(_sai, bitsPerSample, sampleRate, option, I2SClass::_eventCallback,
+			    (void*)this, SAI_EVENT_RECEIVE_REQUEST | SAI_EVENT_TRANSMIT_REQUEST)) {
+	return 0;
+    }
 
     _state = I2S_STATE_READY;
 
@@ -142,7 +146,10 @@ int I2SClass::begin(int mode, int bitsPerSample)
 	return 0;
     }
 
-    stm32l4_sai_enable(_sai, bitsPerSample, 0, option, I2SClass::_eventCallback, (void*)this, (SAI_EVENT_RECEIVE_REQUEST | SAI_EVENT_TRANSMIT_REQUEST));
+    if (!stm32l4_sai_enable(_sai, bitsPerSample, 0, option, I2SClass::_eventCallback,
+			    (void*)this, SAI_EVENT_RECEIVE_REQUEST | SAI_EVENT_TRANSMIT_REQUEST)) {
+	return 0;
+    }
 
     _state = I2S_STATE_READY;
 
@@ -203,151 +210,62 @@ int I2SClass::available()
 
 int I2SClass::peek()
 {
-    uint32_t xf_offset, xf_index, xf_count;
-
-    if (!((_state == I2S_STATE_READY) || (_state == I2S_STATE_RECEIVE))) {
+    if (!available()) {
 	return 0;
     }
 
-    _state = I2S_STATE_RECEIVE;
+    const uint32_t offset = _xf_offset;
+    const uint32_t remaining = offset & 0x7fffffff;
+    const uint8_t *data = (const uint8_t*)_xf_data[offset >> 31] + (I2S_BUFFER_SIZE - remaining);
 
-    if (!_xf_active)
-    {
-	xf_offset = _xf_offset;
-	xf_index  = xf_offset >> 31;
-	xf_count  = xf_offset & 0x7fffffff;
-
-	if (xf_count == 0)
-	{
-	    if (stm32l4_sai_done(_sai))
-	    {
-		if (_xf_pending)
-		{
-		    _xf_pending = false;
-		    xf_count = I2S_BUFFER_SIZE;
-		}
-		
-		_xf_active = true;
-		_xf_offset = ((xf_index ^ 1) << 31) | xf_count;
-		
-		stm32l4_sai_receive(_sai, (uint8_t*)&_xf_data[xf_index][0], I2S_BUFFER_SIZE);
-	    }
-	}
+    // A previous byte-oriented read may have left an unaligned sample.
+    if (_width == 32 && remaining >= 4) {
+	int32_t sample;
+	memcpy(&sample, data, sizeof(sample));
+	return sample;
+    }
+    if (_width == 16 && remaining >= 2) {
+	int16_t sample;
+	memcpy(&sample, data, sizeof(sample));
+	return sample;
     }
 
-    xf_offset = _xf_offset;
-    xf_index  = xf_offset >> 31;
-    xf_count  = xf_offset & 0x7fffffff;
-
-    if (_width == 32)
-    {
-	if (xf_count >= 4) {
-	    return *((int32_t*)&(((uint8_t*)&_xf_data[xf_index][0])[xf_count - 4]));
-	}
-    }
-
-    else if (_width == 16)
-    {
-	if (xf_count >= 2) {
-	    return *((int16_t*)&(((uint8_t*)&_xf_data[xf_index][0])[xf_count - 2]));
-	}
-    }
-    else
-    {
-	if (xf_count >= 1) {
-	    return *((uint8_t*)&(((uint8_t*)&_xf_data[xf_index][0])[xf_count - 1]));
-	}
-    }
-
-    return 0;
+    return _width == 8 ? *data : 0;
 }
 
 int I2SClass::read()
 {
-    if (_width == 32)      { int32_t temp; if (read(&temp, 4)) { return temp; } }
-    else if (_width == 16) { int16_t temp; if (read(&temp, 2)) { return temp; } }
-    else                   { uint8_t temp; if (read(&temp, 1)) { return temp; } }
+    if (!_width || available() < _width / 8) {
+	return 0;
+    }
+
+    if (_width == 32)      { int32_t temp; if (read(&temp, 4) == 4) { return temp; } }
+    else if (_width == 16) { int16_t temp; if (read(&temp, 2) == 2) { return temp; } }
+    else                   { uint8_t temp; if (read(&temp, 1) == 1) { return temp; } }
 
     return 0;
 }
 
 int I2SClass::read(void* buffer, size_t size)
 {
-    uint32_t xf_offset, xf_index, xf_count;
-
-    if (_state != I2S_STATE_RECEIVE) {
-	if (!((_state == I2S_STATE_READY) || (_state == I2S_STATE_RECEIVE))) {
-	    return 0;
-	}
-	
-	_state = I2S_STATE_RECEIVE;
+    if (!size || !available()) {
+	return 0;
     }
 
-    if (!_xf_active)
-    {
-	xf_offset = _xf_offset;
-	xf_index  = xf_offset >> 31;
-	xf_count  = xf_offset & 0x7fffffff;
-
-	if (xf_count == 0)
-	{
-	    if (stm32l4_sai_done(_sai))
-	    {
-		if (_xf_pending)
-		{
-		    _xf_pending = false;
-		    xf_count = I2S_BUFFER_SIZE;
-		}
-		
-		_xf_active = true;
-		_xf_offset = ((xf_index ^ 1) << 31) | xf_count;
-		
-		stm32l4_sai_receive(_sai, (uint8_t*)&_xf_data[xf_index][0], I2S_BUFFER_SIZE);
-	    }
-	}
+    // SAI fills each buffer from the beginning. The low bits track bytes left.
+    const uint32_t offset = _xf_offset;
+    const uint32_t remaining = offset & 0x7fffffff;
+    const uint8_t *data = (const uint8_t*)_xf_data[offset >> 31] + (I2S_BUFFER_SIZE - remaining);
+    if (size > remaining) {
+	size = remaining;
     }
 
-    xf_offset = _xf_offset;
-    xf_index  = xf_offset >> 31;
-    xf_count  = xf_offset & 0x7fffffff;
-
-    if (size > xf_count) {
-	size = xf_count;
+    memcpy(buffer, data, size);
+    _xf_offset = offset - size;
+    if (size == remaining) {
+	// Promote the pending buffer and keep the receiver running.
+	available();
     }
-
-    if (size)
-    {
-	xf_count -= size;
-
-	memcpy(buffer, &(((uint8_t*)&_xf_data[xf_index][0])[xf_count]), size);
-    }
-
-    _xf_offset = (xf_index << 31) | xf_count;
-
-    if (!_xf_active)
-    {
-	xf_offset = _xf_offset;
-	xf_index  = xf_offset >> 31;
-	xf_count  = xf_offset & 0x7fffffff;
-
-	if (xf_count == 0)
-	{
-	    if (stm32l4_sai_done(_sai))
-	    {
-		if (_xf_pending)
-		{
-		    _xf_pending = false;
-		    xf_count = I2S_BUFFER_SIZE;
-		}
-		
-		_xf_active = true;
-		_xf_offset = ((xf_index ^ 1) << 31) | xf_count;
-		
-		stm32l4_sai_receive(_sai, (uint8_t*)&_xf_data[xf_index][0], I2S_BUFFER_SIZE);
-	    }
-	}
-    }
-
     return size;
 }
 
