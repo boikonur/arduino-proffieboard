@@ -267,6 +267,27 @@ static inline __attribute__((always_inline)) uint32_t stm32l4_sdmmc_wait(uint32_
     return stm32l4_sdmmc_wait_slow(mask, busy, timeout);
 }
 
+/* Each sector needs 16 half-FIFO bursts. Group the short polls four
+ * at a time to reduce loop bookkeeping on a streaming read. Check for
+ * faults on every sample and keep the same 32-poll handoff to the timer.
+ */
+static inline __attribute__((always_inline)) uint32_t stm32l4_sdmmc_wait_rx(void)
+{
+    const uint32_t mask = SDMMC_STA_RXFIFOHF | STM32L4_SDMMC_RX_ERRORS;
+    unsigned int polls = 32;
+    #pragma GCC unroll 4
+    do
+    {
+        uint32_t status = SDMMC1->STA;
+        if (status & mask)
+        {
+            return status;
+        }
+    }
+    while (--polls);
+    return stm32l4_sdmmc_wait_slow(mask, 0, STM32L4_SDMMC_READ_WAIT_MS);
+}
+
 static __attribute__((optimize("O3"))) uint32_t stm32l4_sdmmc_read_fifo(const stm32l4_sdmmc_t *sdmmc, uint8_t *data, uint32_t count, uint32_t *p_count)
 {
     uint32_t *data32, *data32_e;
@@ -302,7 +323,7 @@ static __attribute__((optimize("O3"))) uint32_t stm32l4_sdmmc_read_fifo(const st
 
 	do
 	{
-	    sdmmc_sta = stm32l4_sdmmc_wait(SDMMC_STA_RXFIFOHF | STM32L4_SDMMC_RX_ERRORS, 0, STM32L4_SDMMC_READ_WAIT_MS);
+	    sdmmc_sta = stm32l4_sdmmc_wait_rx();
 	    if (sdmmc_sta & STM32L4_SDMMC_RX_ERRORS)
 	    {
 		goto failure;
@@ -326,7 +347,7 @@ static __attribute__((optimize("O3"))) uint32_t stm32l4_sdmmc_read_fifo(const st
 	
 	do
 	{
-	    sdmmc_sta = stm32l4_sdmmc_wait(SDMMC_STA_RXFIFOHF | STM32L4_SDMMC_RX_ERRORS, 0, STM32L4_SDMMC_READ_WAIT_MS);
+	    sdmmc_sta = stm32l4_sdmmc_wait_rx();
 	    if (sdmmc_sta & STM32L4_SDMMC_RX_ERRORS)
 	    {
 		goto failure;
