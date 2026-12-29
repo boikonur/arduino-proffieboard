@@ -207,7 +207,7 @@ static int stm32l4_sdmmc_write_sync(stm32l4_sdmmc_t *sdmmc, uint32_t response);
 
 static int stm32l4_sdmmc_idle(stm32l4_sdmmc_t *sdmmc, uint32_t *p_media);
 static int stm32l4_sdmmc_reset(stm32l4_sdmmc_t *sdmmc, uint32_t media);
-static int stm32l4_sdmmc_lock(stm32l4_sdmmc_t *sdmmc, int state, uint32_t address);
+static int stm32l4_sdmmc_lock(stm32l4_sdmmc_t *sdmmc, int state, uint32_t address, volatile uint8_t *p_status);
 static int stm32l4_sdmmc_unlock(stm32l4_sdmmc_t *sdmmc, int status);
 
 
@@ -1453,7 +1453,7 @@ static int stm32l4_sdmmc_reset(stm32l4_sdmmc_t *sdmmc, uint32_t media)
     return status;
 }
 
-static int stm32l4_sdmmc_lock(stm32l4_sdmmc_t *sdmmc, int state, uint32_t address)
+static int stm32l4_sdmmc_lock(stm32l4_sdmmc_t *sdmmc, int state, uint32_t address, volatile uint8_t *p_status)
 {
     int status = F_NO_ERROR;
     uint32_t media;
@@ -1505,7 +1505,8 @@ static int stm32l4_sdmmc_lock(stm32l4_sdmmc_t *sdmmc, int state, uint32_t addres
 
 		if (sdmmc->state == STM32L4_SDMMC_STATE_WRITE_MULTIPLE)
 		{
-		    if ((state != STM32L4_SDMMC_STATE_WRITE_MULTIPLE) || (sdmmc->address != address))
+		    /* Report delayed errors to the file that started this write. */
+		    if ((state != STM32L4_SDMMC_STATE_WRITE_MULTIPLE) || (sdmmc->address != address) || (sdmmc->p_status != p_status))
 		    {
 			status = stm32l4_sdmmc_write_stop(sdmmc);
 		    }
@@ -1565,7 +1566,7 @@ static int stm32l4_sdmmc_release(void *context)
 
     if ((sdmmc->state != STM32L4_SDMMC_STATE_INIT) && (sdmmc->state != STM32L4_SDMMC_STATE_RESET))
     {
-	status = stm32l4_sdmmc_lock(sdmmc, STM32L4_SDMMC_STATE_READY, 0);
+	status = stm32l4_sdmmc_lock(sdmmc, STM32L4_SDMMC_STATE_READY, 0, NULL);
 	
 	if (status == F_NO_ERROR)
 	{
@@ -1586,7 +1587,7 @@ static int stm32l4_sdmmc_info(void *context, uint8_t *p_media, uint8_t *p_write_
     int status = F_NO_ERROR;
     uint32_t c_size, c_size_mult, read_bl_len;
 
-    status = stm32l4_sdmmc_lock(sdmmc, STM32L4_SDMMC_STATE_READY, 0);
+    status = stm32l4_sdmmc_lock(sdmmc, STM32L4_SDMMC_STATE_READY, 0, NULL);
 
     if (status == F_NO_ERROR)
     {
@@ -1675,7 +1676,7 @@ static int stm32l4_sdmmc_erase(void *context, uint32_t address, uint32_t length)
 	    timeout += 250;
 	}
 	
-	status = stm32l4_sdmmc_lock(sdmmc, STM32L4_SDMMC_STATE_READY, 0);
+	status = stm32l4_sdmmc_lock(sdmmc, STM32L4_SDMMC_STATE_READY, 0, NULL);
     
 	if (status == F_NO_ERROR)
 	{
@@ -1776,7 +1777,7 @@ static int stm32l4_sdmmc_read(void *context, uint32_t address, uint8_t *data, ui
 
     if (!prefetch && (length == 1))
     {
-	status = stm32l4_sdmmc_lock(sdmmc, STM32L4_SDMMC_STATE_READY, 0);
+	status = stm32l4_sdmmc_lock(sdmmc, STM32L4_SDMMC_STATE_READY, 0, NULL);
 
 	if (status == F_NO_ERROR)
 	{
@@ -1823,11 +1824,11 @@ static int stm32l4_sdmmc_read(void *context, uint32_t address, uint8_t *data, ui
     {
 	if (prefetch)
 	{
-	    status = stm32l4_sdmmc_lock(sdmmc, STM32L4_SDMMC_STATE_READ_MULTIPLE, address);
+	    status = stm32l4_sdmmc_lock(sdmmc, STM32L4_SDMMC_STATE_READ_MULTIPLE, address, NULL);
 	}
 	else
 	{
-	    status = stm32l4_sdmmc_lock(sdmmc, STM32L4_SDMMC_STATE_READY, 0);
+	    status = stm32l4_sdmmc_lock(sdmmc, STM32L4_SDMMC_STATE_READY, 0, NULL);
 	}
 
 	if (status == F_NO_ERROR)
@@ -1951,7 +1952,7 @@ static int stm32l4_sdmmc_write(void *context, uint32_t address, const uint8_t *d
 
     if ((p_status == NULL) && (length == 1))
     {
-	status = stm32l4_sdmmc_lock(sdmmc, STM32L4_SDMMC_STATE_READY, 0);
+	status = stm32l4_sdmmc_lock(sdmmc, STM32L4_SDMMC_STATE_READY, 0, NULL);
 
 	if (status == F_NO_ERROR)
 	{
@@ -2003,7 +2004,7 @@ static int stm32l4_sdmmc_write(void *context, uint32_t address, const uint8_t *d
     }
     else
     {
-	status = stm32l4_sdmmc_lock(sdmmc, STM32L4_SDMMC_STATE_WRITE_MULTIPLE, address);
+	status = stm32l4_sdmmc_lock(sdmmc, STM32L4_SDMMC_STATE_WRITE_MULTIPLE, address, p_status);
 
 	if (status == F_NO_ERROR)
 	{
@@ -2130,11 +2131,11 @@ static int stm32l4_sdmmc_sync(void *context, bool wait)
     {
 	if ((sdmmc->state == STM32L4_SDMMC_STATE_WRITE_MULTIPLE) && !wait)
 	{
-	    status = stm32l4_sdmmc_lock(sdmmc, STM32L4_SDMMC_STATE_WRITE_STOP, 0);
+	    status = stm32l4_sdmmc_lock(sdmmc, STM32L4_SDMMC_STATE_WRITE_STOP, 0, NULL);
 	}
 	else
 	{
-	    status = stm32l4_sdmmc_lock(sdmmc, STM32L4_SDMMC_STATE_READY, 0);
+	    status = stm32l4_sdmmc_lock(sdmmc, STM32L4_SDMMC_STATE_READY, 0, NULL);
 	}
 
 	if (status == F_NO_ERROR)
