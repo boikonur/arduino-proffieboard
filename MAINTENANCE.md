@@ -372,13 +372,60 @@ Including preparation, holds, flush, close and drain, this series averaged
 0.82 MiB/s. A writer waited up to 928 ms outside the transaction before
 admission. Keep a deadline and continue serving the main loop on refusal.
 
+## SD-30 · Admission during seven-stream writes
+
+The [paired ProffieOS build](https://github.com/boikonur/ProffieOS/blob/6aa60f5ebc3d0e92d094bd56ebd047828ce37e67/SD_AUDIO.md#choosing-a-write-policy)
+reduces maximum added WAV lead from 154.65 to 150.66 ms for cached
+44.1 kHz 16-bit mono input during an opt-in transfer. The ordinary mixer
+uses no such queue. A foreground writer can append one adjacent 4 KiB
+chunk if the second coverage check succeeds. On each pass the decoder
+uses resident data before starting card reads. Full small-window
+prefetch reduces switching between WAV files.
+
+The policy uses the playable samples already in memory. It needs no
+card identifiers or speed-class table. With an earlier core or other
+file formats the longer queue stays in place. Use a deadline and defer
+if admission cannot be obtained. Always check completion, including
+after a short write. One early 150-block experiment returned drive error
+17 on the final chunk even though the entire file verified after remount.
+The trace did not isolate the cause. Simulated delayed failures produced
+both correct and damaged files of the expected length.
+
+The V3 bench used seven independent files, the real decoder and mixer,
+and digital measurements with a dedicated loop. At 24 and 48 MHz, the
+baseline transferred 128 MiB at 0.716 MiB/s. An initial 151-block run
+with ordinary file modes reached 0.814 MiB/s using one chunk and
+0.946 MiB/s allowing pairs. A second design packed the same audio into
+104 bytes per block and used a stricter threshold. Its single-chunk
+rate fell to 0.651 MiB/s. The selected path retains 105 bytes per block.
+A repeat on the selected build verified all eight single-chunk files
+at 0.818 MiB/s. A natural 130.549 ms request included a 122.719 ms
+transmit-active wait. All seven voices remained continuous. These
+wall rates include startup, injected waits, completion, close
+and drain. Creation or reservation and readback are separate.
+
+Run [SD-30](tests/CASES.md#storage-fault-experiments) before lowering
+the queue or changing refill order. All 192 standard simulated
+seven-mono cases passed. In an extended slow-reader sweep, all 258
+cases passed at 160 callbacks and 254 passed at 165. Two alignments
+lost 27 or 12 samples on one input each, with pairing both enabled
+and disabled. A separate 169-callback stress test passed 37 of 96
+cases versus 75 previously. Do not extrapolate the bench to all cards.
+Use idle writes when continuous output matters more than write latency.
+
+The default V3 images retained 54,560 B (GCC 14) and 54,576 B (GCC 15)
+of linked static RAM, adding 208 B of flash each. The DAC path up to
+stream dispatch stayed at 240 B. The optional two-chunk example uses
+32 B of foreground stack instead of 24 B. The separate coverage check
+uses 40 B. Frame sizes do not establish peak nested stack use.
+
 ## Next work in order
 
 | Priority and owner | Next change or investigation | Acceptance and rollback |
 | --- | --- | --- |
 | P0 · host tools | Check the native bundled tool's actual listing on every host and MCU family. The launchers reject unknown layouts and older V3 stubs using the L433 stack. Rebuild the full image with this fork. | Run HOST-01 against recorded listings before HW-02. Stop on unknown geometry or unclear identity. Independently identify V1 and V2. A matching layout cannot detect a same-size substitute or a device swap after the scan. |
 | P0 · USB bench | Verify suspend on an enumerated host, then physical removal during queued transfers. Compare throughput, interrupt latency and callbacks on both MCU families. | Run HW-02 and IO-12 through IO-14. Require recovery without a power cycle, no cross-session bytes and one release for every accepted buffer. Check audio timing under sustained writes. |
-| P0 · storage and bench | Repeat SD-15, SD-16, SD-18, SD-20, SD-21, SD-23, SD-24, SD-26, SD-28 and SD-29 across cards and on physical V1/V2 SPI where applicable. Measure refill headroom and save latency under a prop workload, including fragmented media. | Finish HW-04 with a bus capture, audio and safe USB handoff. Preserve the previous build and a checked media image for rollback. |
+| P0 · storage and bench | Repeat SD-15, SD-16, SD-18, SD-20, SD-21, SD-23, SD-24, SD-26, SD-28, SD-29 and SD-30 across cards and on physical V1/V2 SPI where applicable. Measure refill headroom and save latency under a prop workload, including fragmented media. | Finish HW-04 with a bus capture, audio and safe USB handoff. Preserve the previous build and a checked media image for rollback. |
 | P1 · peripherals | Confirm the Wire boundary with a second controller and bus capture. Review unused timer ownership and SAI shutdown if external clocks stop. | Run IO-15 and HW-05. Check overflow status in the callback and ensure a clean next message. |
 | P1 · packaging | Compare the two hosted reports. Rebuild a release archive in a clean environment, reconcile the source version and package index, and verify checksum, installed tools and board discovery. Check the 32-bit Linux helper and Intel macOS binaries on supported hosts. | Run PKG-01 through PKG-03 on the distribution itself. A source build cannot certify the release archive. Keep the previous package available until the candidate passes. |
 

@@ -204,7 +204,7 @@ fault injection on simulated media and the physical throughput procedure.
 
 ### Serving WAV data while storage is busy
 
-The [ProffieOS integration](https://github.com/boikonur/ProffieOS/blob/bf1e8c0433df37a6180a043fbd98dcea3497a8c3/SD_AUDIO.md)
+The [ProffieOS integration](https://github.com/boikonur/ProffieOS/blob/6aa60f5ebc3d0e92d094bd56ebd047828ce37e67/SD_AUDIO.md)
 uses this core's `DOSFS_BUFFERED_READER_PREFETCH` capability. A foreground
 owner calls `prefetch()` before writing. Each call transfers at most 2 KiB
 and can do nothing if there is insufficient free space or no more data.
@@ -218,22 +218,34 @@ seven WAV players. Its 512-sample output rings stay in place. Earlier
 cores and explicit fixed-slot settings retain separate fallback paths.
 The board package alone does not allocate the pool.
 
-During stable native mono playback, the optional write reserve uses 16 KiB
-of this pool for the signed 19-bit sum of seven WAVs. The callback prepares
-at most two blocks and emits the oldest. Each 44-sample block uses 105
-bytes. Master gain, speech, the beeper and the compressor operate at output.
-An individual WAV change can lag by up to 155 future blocks, about 155 ms.
-The main loop can also be delayed by a synchronous card call. Keep reactive
-saber operation on normal playback.
+With `DOSFS_BUFFERED_READER_CACHED_BYTES`, `cachedBytes()` returns unread,
+published bytes at the logical cursor. Call it from the consumer or while
+that consumer is paused. It returns zero on error or close. It never
+advances the cursor, initiates a read or guarantees future throughput.
 
-Poll `AudioWriteReserve::TryLock()` with a deadline. At least 154 blocks
-must be queued, plus nine blocks in each playing ring. The call checks
-the mounted volume, primes the readers and checks readiness again. The
-decoder can consume already cached bytes during a write. On refusal keep
-the source data and offset and return to the loop. Call `f_wait_write`
-even after a short write, check both results and release the lock with
-`LOCK_SD(false)`. End on all paths and let the queue drain. Defer the
-transfer if the readers cannot keep up. No fixed reserve covers all stalls.
+During stable playback, the optional write reserve stores the lossless
+sum of seven WAVs. Each block stores 44 signed 19-bit sums in
+105 bytes within the same 16 KiB of queue storage. The mixer prepares
+at most two blocks and emits the oldest. Master gain, speech, the beeper
+and compressor operate at output. Keep reactive saber actions on normal
+playback. Foreground commands can still wait behind a synchronous card call.
+
+| Playback at reserve start | Maximum WAV lead | Minimum queued at admission |
+| --- | ---: | ---: |
+| Cached 44.1 kHz 16-bit mono with this core | 151 blocks, 150.66 ms | 150 |
+| Other supported files or prior reserve-capable core | 155 blocks, 154.65 ms | 154 |
+
+Poll `AudioWriteReserve::TryLock()` with a deadline. Prime the readers on
+mounted storage and recheck the queue and 396 samples per playing ring.
+The shorter queue needs 167 blocks of coverage before a write and 168
+before a continuation. Count the mixed queue, ring, decoder and published
+input per voice. At most three may have fewer than 171 blocks.
+This leaves refill time after a hold. On refusal retain the data and offset.
+If the owner has another adjacent 4 KiB chunk in memory, a successful
+`CanContinue()` allows one more write to the same file. Check both counts.
+Call `f_wait_write` even after a short write and release the lock exactly
+once. Verify the file on failure. End on all paths and let the queue drain.
+Defer the transfer if readers cannot keep up. No fixed reserve covers all stalls.
 
 `DOSFS_BUFFERED_READER_IS_OPEN` exposes the reader's existing handle
 state via `isOpen()`. A changed external slice can encode a pending
