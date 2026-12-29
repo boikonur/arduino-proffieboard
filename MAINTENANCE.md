@@ -140,7 +140,30 @@ On one V3 running at 80 MHz with a FAT32 card and 8 KiB clusters, the 32 KiB raw
 | 16 KiB file writes | 5.17 MiB/s | 6.50 MiB/s |
 | Longest individual write | 126.9 ms | 104.0 ms |
 
-Rates use time in I/O calls including final sync, excluding pattern generation and verification. Each mode passed a 16 MiB scratch write, remount, ten complete comparisons, boundary peeks and another full comparison before deletion. Both FAT checksums, root inventory and free count returned to their initial values. The configured clock and four-bit bus were read from the driver and peripheral. Electrical timing, a second card, real SPI hardware, audio and mass-storage handoff remain open under HW-04.
+Rates use time in I/O calls including final sync, excluding pattern generation and verification. Each mode passed a 16 MiB scratch write, remount, ten complete comparisons, boundary peeks and another full comparison before deletion. Both FAT checksums, root inventory and free count returned to their initial values. The configured clock and four-bit bus were read from the driver and peripheral. Electrical timing, a second card, real SPI hardware, full application audio and mass-storage handoff remain open under HW-04.
+
+### Write stalls and audio playback
+
+The [SD-10 through SD-13 cases](tests/CASES.md#storage-fault-experiments) distinguish card programming, filesystem work and playback deadlines.
+
+* SDMMC checks transfer state and readiness in the same status response, retaining any earlier error. This follows the [SD Association card status definition](https://www.sdcard.org/cms/wp-content/themes/sdcard-org/dl.php?f=Part1_Physical_Layer_Simplified_Specification_Ver7.10.pdf#page=129) and the [Linux readiness check](https://github.com/torvalds/linux/blob/master/include/linux/mmc/mmc.h#L157-L165). Both transports stop a pending write before changing its owner. The driver cannot safely guess a pre-erase length for an open-ended write. See [section 4.3.4 of the physical layer specification](https://www.sdcard.org/cms/wp-content/themes/sdcard-org/dl.php?f=Part1_Physical_Layer_Simplified_Specification_Ver7.10.pdf#page=47).
+* The first allocation after a mount can scan a long occupied prefix. With the first free cluster at 30,380 in a RAM-backed FAT32 image, the search went from 238 individual reads to one ordinary read and 237 sequential reads. It also finds the last free cluster before wrapping back to the hint. A reservation must occupy one uninterrupted run. A saved sequential position can become stale when another file grows, so the allocator checks it again.
+* Short SDMMC reads check readiness and faults on every poll, grouping four polls per loop until the existing timer handoff. On a linked V3 image with simulated FIFO status, a continuing 512-byte read with seven empty polls per burst took 962 instructions instead of 1,168. This measures CPU work. Bus latency and card behavior still determine physical throughput.
+
+The instrumented V3 baseline at [f90195b](https://github.com/boikonur/arduino-proffieboard/commit/f90195b) used an 80 MHz CPU, four-bit SDMMC and the same FAT32 card throughout. Eight 1 MiB passes of 512-byte sequential requests averaged 11.48 MiB/s at 24 MHz and 18.35 MiB/s at 48 MHz in I/O calls. The first 16 KiB write when growing the scratch file took 110.8 ms at 24 MHz without playback and 105.0 ms at 48 MHz with playback. Those runs used different loads. They do not isolate the effect of clock speed.
+
+The playback fixture streamed a quiet PCM tone from the card over SAI and DMA. Its 44-sample callbacks followed the [ProffieOS audio output design](https://github.com/profezzorn/ProffieOS/blob/3c991a7ff224b3e486402efcb9f724b517921488/sound/dac.h#L347-L416). The test counted zero-filled samples at the output buffer. It did not record speaker sound or run the full mixer.
+
+| Baseline workload | 24 MHz | 48 MHz |
+| --- | ---: | ---: |
+| Playback alone, missing samples / total | 0 / 141,064 | 0 / 141,064 |
+| 16 MiB overwrite, 512-sample ring | 17,220 / 168,652 | 14,808 / 132,616 |
+| Longest write in that run | 43.44 ms | 41.83 ms |
+| Longest wait for the transmitter to drain | 41.88 ms | 40.98 ms |
+| Missing samples while refilling from SD | 12,392 | 12,488 |
+| 16 MiB overwrite, 16,384-sample ring and larger refills | 0 / 162,052 | 0 / 133,232 |
+
+No SAI underrun or DMA error was reported even when the ring emptied. The card can still be busy when the next audio read starts. The larger ring and refill size together bridged the observed delays, at a cost of 32 KiB for one stream. Seven full write passes matched independent CRCs after remount. Both scratch files were verified and deleted. The FAT checksums, directory inventory and free space matched the initial values. Repeat the physical comparison on the updated core before attributing a speedup or gap-free playback to these changes.
 
 ## Next work in order
 
@@ -148,7 +171,7 @@ Rates use time in I/O calls including final sync, excluding pattern generation a
 | --- | --- | --- |
 | P0 · host tools | Check the native bundled tool's actual listing on every host and MCU family. The launchers reject unknown layouts and older V3 stubs using the L433 stack. Rebuild the full image with this fork. | Run HOST-01 against recorded listings before HW-02. Stop on unknown geometry or unclear identity. Independently identify V1 and V2. A matching layout cannot detect a same-size substitute or a device swap after the scan. |
 | P0 · USB bench | Verify suspend on an enumerated host, then physical removal during queued transfers. Compare throughput, interrupt latency and callbacks on both MCU families. | Run HW-02 and IO-12 through IO-14. Require recovery without a power cycle, no cross-session bytes and one release for every accepted buffer. Check audio timing under sustained writes. |
-| P0 · storage and bench | Repeat SD-09 with another card and on V1/V2 SPI. Check the effect of write stalls above 100 ms on playback and compare small sequential reads. | Finish HW-04 with a bus capture, audio and safe USB handoff. Preserve the previous build and a checked media image for rollback. |
+| P0 · storage and bench | Repeat SD-09, SD-12 and SD-13 on the updated core, a second card and V1/V2 SPI. Separate first allocation from card programming and check the full mixer under load. | Finish HW-04 with a bus capture, audio and safe USB handoff. Preserve the previous build and a checked media image for rollback. |
 | P1 · peripherals | Confirm the Wire boundary with a second controller and bus capture. Review unused timer ownership and SAI shutdown if external clocks stop. | Run IO-15 and HW-05. Check overflow status in the callback and ensure a clean next message. |
 | P1 · packaging | Compare the two hosted reports. Rebuild a release archive in a clean environment, reconcile the source version and package index, and verify checksum, installed tools and board discovery. Check the 32-bit Linux helper and Intel macOS binaries on supported hosts. | Run PKG-01 through PKG-03 on the distribution itself. A source build cannot certify the release archive. Keep the previous package available until the candidate passes. |
 

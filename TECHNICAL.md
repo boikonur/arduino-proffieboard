@@ -107,6 +107,15 @@ After writing, check the byte count, call `flush()` and `close()`, then check
 finishes. A failed operation may have changed the card. Preserve the media
 and check it offline if metadata writes fail. FAT copies are updated separately.
 
+For playback during writes, measure the longest time between successful
+refills. A full buffer of 512 mono samples at 44.1 kHz covers only 11.6 ms.
+On a V3, individual 16 KiB overwrites took over 40 ms on one card. A pending
+write can also delay the next read. Prepare the file before playback when
+possible. Defer nonessential writes while playing, or budget RAM for the
+measured worst case plus margin. A larger ring costs two bytes per 16-bit
+mono sample per stream. Verify missing samples as well as DMA faults.
+See [write stalls and audio playback](MAINTENANCE.md#write-stalls-and-audio-playback).
+
 See [the storage cases](tests/CASES.md#storage-fault-experiments) for
 fault injection on simulated media and the physical throughput procedure.
 

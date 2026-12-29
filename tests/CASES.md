@@ -105,6 +105,35 @@ Use HW-04 media and record the board, host, CPU speed, bus width, driver mode an
 3. Alternate five ordinary and five sequential full reads. Compare every word, byte count and CRC (4,108,338,433). Repeat the first MiB in 512-byte requests (CRC 1,072,009,215). Check repeated peeks and seeks at sector, cluster and EOF boundaries. Record maximum request latency including any card stalls, sync time, total time in I/O calls and elapsed wall time.
 4. Verify the entire scratch file again before deleting it. Remount and require matching original FAT checksums, directory inventory, free space and absent scratch name. Stop on any discrepancy. Repeat at the other speed. Complete HW-04 separately for electrical timing, other media, USB handoff and playback.
 
+### SD-10 · Waiting for a write to finish · P0 · Review
+
+1. On a simulated SDMMC card, return transfer state without readiness (0x0800), programming with readiness (0x0F00), then ready transfer state (0x0900). Require all three polls. Repeat for single write, stopped multi-block write, deferred sync and erase. Hold each incomplete state with live and frozen ticks. Expect bounded failure. See [SD Physical Layer 7.10, sections 4.3.4 and 4.10](https://www.sdcard.org/cms/wp-content/themes/sdcard-org/dl.php?f=Part1_Physical_Layer_Simplified_Specification_Ver7.10.pdf#page=47).
+2. Put write protection only in the final 0x04000900 response after 0x0800. Move it to the first response and finish clean. Require the error in either order. Never combine state or ready bits from different polls.
+3. On SPI and SDMMC, queue two adjacent writes with the same status pointer, then repeat with different pointers and with an immediate writer. Only adjacent writes with the same owner may continue the stream. Fail the first stop or status poll. Verify the original file sees its error and the next file never inherits it as its own deferred status.
+
+### SD-11 · Mixed allocation and first write · P0 · Review
+
+Use RAM-backed volumes only. Record both FAT copies, the file chains and all erase ranges.
+
+1. Fill a FAT12, FAT16 or FAT32 image except for one cluster. Move that hole across a FAT sector boundary, immediately before the allocation hint and to the final cluster. Repeat with no hole. The allocator must find the single hole on either side of wrap and only report full when none remains. Include packed entries 341 and 682 on FAT12 and a free entry with nonzero reserved high bits on FAT32.
+2. On FAT32, mark clusters 2 through 30,379 in use, start at 2 and allocate one cluster after a cold mount. Expect 30,380. Check that the first lookup uses an ordinary read and adjacent FAT cache misses use sequential reads. Fail an intermediate read and then the stream stop in separate runs. Require an error before publishing a cluster, a cleared scan flag and ordinary metadata reads afterward.
+3. With 8 KiB clusters, test allocation units of 32, 128 and 8,192 sectors. Put a guard file in the middle or at the end of a proposed run. Reserve one and two units. Neither the reservation nor its erase range may touch the guard. Reject impossible geometry. With a sequential file open, let an ordinary file occupy the next suggested cluster and extend the first file again. Remount and verify both contents and FAT copies.
+4. Reserve just below, at and above cluster and unit boundaries. Write a short prefix, close, reopen with the original limit and check both prefix and byte limit. Reject invalid starting clusters before truncation. Never use live media for these cases.
+
+### SD-12 · Short sequential reads · P1 · Review and Bench
+
+1. Simulate a continuing 512-byte CMD18 request with the half-full flag arriving after 0, 1, 7, 17, 31 and 32 empty polls per burst. Count executed instructions separately from elapsed time. Check aligned and unaligned buffers, partial transfers, missing flags, overrun and CRC errors in the last burst. Require correct byte order, intact guard bytes and the same timer handoff at 32 misses. A late failure must retry the affected data or return an error.
+2. Follow SD-09 on a V3. At each bus speed, repeat the same 1 MiB extent eight times with 512-byte prefetch. Compare with ordinary 512-byte requests and a 32 KiB control. Require identical hashes for the same extent within a session. Divide total bytes by total time in I/O calls. Record wall time, median, 99th percentile and maximum separately. Repeat with the same card and firmware instrumentation before claiming a hardware speedup.
+
+### SD-13 · Sustained writes during playback · P0 · Bench
+
+Use HW-04 safeguards and a verified recovery image. Disable USB storage. Keep the output quiet and leave motion and blade actions disabled. Check both scratch names are unused and there is at least 128 MiB free.
+
+1. Create a 2 MiB mono signed 16-bit little-endian PCM file. Repeat a 100-sample sine cycle at peak 150, truncating to file size. Round to the nearest integer. Expect CRC-32 230,063,347. Remount and check every sample. At 44.1 kHz, prime a 512-sample ring and feed SAI by DMA in halves of 44 samples. Run playback alone for 3.2 seconds. Require no missing samples, DMA errors or SAI underruns.
+2. Grow a new file to 16 MiB in 16 KiB requests, then overwrite the allocated file. Use a distinct pattern per pass. For zero-based word index `i` and generation `g` starting at 1, use `(0x8c074361u + i * 2654435761u) ^ (i >> 3) ^ (g * 0x3e6fb1d9u)` modulo 2³². Time the first request separately, including allocation, and record later transfer waits, stop, status, flush and close. Remount and compare every word and an independent host CRC after each pass.
+3. Repeat with playback active. Refill from the same card between writes in multiples of 256 samples. Compare the 512-sample ring with refills of up to 256 against a 16,384-sample ring with refills of up to 2,048. Count zero-filled samples by operation, longest gap, callback intervals, DMA errors and peripheral underruns separately. Require real samples plus zeros to equal 44 times the callback count. Any zero fill fails gap-free playback even if the peripheral reports no errors.
+4. Verify each file again before deleting only files created by the run. Remount and check directory inventory, free space and both FAT checksums. Repeat at each bus speed. Restore the original firmware, compare flash and confirm application settings. Report instrumented output and any acoustic capture separately.
+
 ## Arduino interfaces
 
 | ID and priority | Setup and procedure | Expected observation |
