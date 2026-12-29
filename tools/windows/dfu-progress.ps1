@@ -1,7 +1,13 @@
-param([string]$Vid, [string]$PidValue, [string]$Image)
+param([string]$Vid, [string]$PidValue, [string]$Image, [ValidateSet('original','normal','fast')][string]$Mode = 'original')
 
 $ErrorActionPreference = 'Stop'
 $exe = Join-Path $PSScriptRoot 'dfu-util.exe'
+$address = '0x08000000:leave'
+$proffie = Join-Path $PSScriptRoot 'proffie-dfu.exe'
+if ($Mode -ne 'original' -and (Test-Path -LiteralPath $proffie -PathType Leaf)) {
+    $exe = $proffie
+    if ($Mode -eq 'fast') { $address = '0x08000000:fast:leave' }
+}
 if (!$Vid -or !$PidValue -or !$Image -or !(Test-Path -LiteralPath $Image -PathType Leaf)) {
     [Console]::Error.WriteLine("Expected a VID, PID and existing DFU image. Got '$Image'.")
     exit 2
@@ -32,32 +38,35 @@ for ($attempt = 0; ; $attempt++) {
 }
 [Console]::WriteLine(('.' * (10 - $attempt)) + '] ready')
 
-# Arduino displays carriage returns as line breaks. Append only new progress marks.
+# Arduino treats carriage returns as new lines. Grow each bar by appending blocks.
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$block = [string][char]0x2588
 $marks = 0
 $active = $false
-& $exe -d "${Vid}:$PidValue,0x0483:0xdf11" -a 0 -s 0x08000000:leave -D $Image | ForEach-Object {
-    if ($_ -match '^\s*Download\s+\[[^]]*\]\s*(\d+)%\s+\d+ bytes\s*$') {
+[Console]::WriteLine("Uploader $exe $address")
+& $exe -d "${Vid}:$PidValue,0x0483:0xdf11" -a 0 -s $address -D $Image | ForEach-Object {
+    if ($_ -match '^\s*(Erase|Download)\s+\[[^]]*\]\s*(\d+)%\s+\d+ bytes\s*$') {
         if (!$active) {
-            [Console]::Write('Download [')
+            [Console]::Write(("{0,-8} |" -f $Matches[1]))
             $active = $true
             $marks = 0
         }
-        $target = [int][Math]::Floor([int]$Matches[1] / 4)
+        $target = [int][Math]::Floor([int]$Matches[2] / 2)
         if ($target -gt $marks) {
-            [Console]::Write(('=' * ($target - $marks)))
+            [Console]::Write(($block * ($target - $marks)))
             $marks = $target
         }
-        if ($marks -eq 25) {
-            [Console]::WriteLine('] 100%')
+        if ($marks -eq 50) {
+            [Console]::WriteLine('| 100%')
             $active = $false
         }
     } elseif ($_.Trim()) {
         if ($active) {
-            [Console]::WriteLine('] interrupted')
+            [Console]::WriteLine('| interrupted')
             $active = $false
         }
         [Console]::WriteLine($_)
     }
 }
-if ($active) { [Console]::WriteLine('] incomplete') }
+if ($active) { [Console]::WriteLine('| incomplete') }
 exit $LASTEXITCODE

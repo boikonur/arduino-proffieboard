@@ -61,16 +61,17 @@ def make_fake(tmp):
 
 
 def check(tmp, command, image, rc, scans, writes, message, *, first=FOUND, next_scan=FOUND,
-          scan_rc=0, write_rc=0, extra_env=None):
+          scan_rc=0, write_rc=0, extra_env=None, fast=False):
     log = tmp / 'args.log'
     log.unlink(missing_ok=True)
     env = dict(os.environ, FAKE_LOG=str(log), FIRST_SCAN=first, NEXT_SCAN=next_scan,
                SCAN_RC=str(scan_rc), WRITE_RC=str(write_rc), PROGRESS=PROGRESS)
     env.update(extra_env or {})
-    result = subprocess.run(command, cwd=tmp, env=env, text=True, errors='replace',
+    # Arduino discovery processes can outlive the CLI and lock their working directory on Windows.
+    result = subprocess.run(command, cwd=ROOT if extra_env else tmp, env=env, text=True, errors='replace',
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
     assert result.returncode == rc and message in result.stdout, (command, result.returncode, result.stdout)
-    transfer = ['-d', f'{VID}:{PID},0x0483:0xdf11', '-a', '0', '-s', '0x08000000:leave', '-D', str(image)]
+    transfer = ['-d', f'{VID}:{PID},0x0483:0xdf11', '-a', '0', '-s', '0x08000000:fast:leave' if fast else '0x08000000:leave', '-D', str(image)]
     actual = [line.split('\t') for line in log.read_text().splitlines()] if log.exists() else []
     if writes and actual:
         assert Path(actual[-1][-1]) == image, actual
@@ -120,6 +121,7 @@ def arduino_recipes(tmp, fake, cli, config):
     image = tmp / 'input & dir (!)%OS%' / 'Smoke.ino.dfu'
     image.parent.mkdir()
     image.write_bytes(b'test')
+    shutil.copy2(fake, tools / 'proffie-dfu.exe')
     cmd = [cli, 'upload', '--discovery-timeout', '50ms', '--upload-property',
            'upload.use_1200bps_touch=false', '--input-dir', image.parent, ROOT / 'tests/Smoke']
     if config:
@@ -128,9 +130,10 @@ def arduino_recipes(tmp, fake, cli, config):
     for model in ('Proffieboard-L433CC', 'ProffieboardV2-L433CC', 'ProffieboardV3-L452RE'):
         for extra in ([], ['--programmer', 'dfu']):
             recipe = [*cmd, '--fqbn', 'isolated:stm32l4:' + model, *extra]
-            check(tmp, recipe, image, 0, 1, 1, '100%', extra_env=env)
+            fast = 'V3' in model
+            check(tmp, recipe, image, 0, 1, 1, '100%', extra_env=env, fast=fast)
             # The launcher preserves 7. Arduino CLI reports that status and returns 1.
-            check(tmp, recipe, image, 1, 1, 1, 'exit status 7', write_rc=7, extra_env=env)
+            check(tmp, recipe, image, 1, 1, 1, 'exit status 7', write_rc=7, extra_env=env, fast=fast)
         print(f'{model}: 4 Windows upload and programmer cases passed', flush=True)
 
 
