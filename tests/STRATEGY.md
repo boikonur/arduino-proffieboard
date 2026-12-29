@@ -54,6 +54,7 @@ Record command time, USB loss, reconnect time, reported uptime and reset cause s
 USB loss is a host observation and includes detection latency. Use independent timing
 capture for accuracy claims. A USB reconnect by itself cannot prove a watchdog reset.
 Keep the before/after flash comparison and any discrepancy with the result.
+See the [V3 bench record](WATCHDOG_V3.md) for a completed run and its limits.
 
 ## Record one result per case and configuration
 
