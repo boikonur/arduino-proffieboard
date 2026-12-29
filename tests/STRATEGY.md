@@ -6,7 +6,7 @@ Start with the [case book](CASES.md). Use the [runner guide](README.md) to repro
 
 | Change | First check | Before release on affected hardware |
 | --- | --- | --- |
-| Board menu, recipe, packaging or toolchain | PKG-01 through PKG-04, IMG-01, HOST-01 and HOST-02 | Install from the staged package on a clean host. Run HW-01 and HW-02. |
+| Board menu, recipe, packaging or toolchain | PKG-01 through PKG-04, IMG-01, HOST-01 through HOST-03 | Install from the staged package on a clean host. Run HW-01 and HW-02. |
 | Linker, vector, flash, startup or power | IMG-01 through IMG-03 | HW-01 and HW-03 on both MCU families, then each affected revision |
 | SD, DOSFS, DMA, clocks or USB mass storage | SD-01 through SD-04, PKG-02 | HW-04 on both V3 speeds and the SPI boards |
 | USB or serial | IO-01 through IO-03, IO-09 and IO-10, HOST-01 | HW-02 with each affected USB profile |

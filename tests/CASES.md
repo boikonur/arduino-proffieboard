@@ -8,7 +8,7 @@ Use the [strategy and result form](STRATEGY.md) to record each run. Each row or 
 
 1. Start with a new sketchbook and the pinned tools in the [runner guide](README.md). Place the platform under a single vendor and architecture. List the boards in Arduino CLI and check their menu defaults in the IDE.
 2. Select V1, V2, then V3 in turn. Build Smoke without saved options. On V3 reselect the saved `sdspi` option, then build with USB and storage disabled at 8 MHz.
-3. Expect exactly the [three published IDs](../README.md), matching version and MCU macros, resolvable linker and debugger scripts, SPI on V1/V2 and high-speed SDIO on V3. The V3 legacy choice uses standard SDIO. Save the board list, menu selections and build logs. CI checks the definitions and builds. Inspect actual IDE discovery manually.
+3. Expect exactly the [three board IDs in boards.txt](../boards.txt), matching version and MCU macros, resolvable linker and debugger scripts, SPI on V1/V2 and high-speed SDIO on V3. The V3 legacy choice uses standard SDIO. Save the board list, menu selections and build logs. CI checks the definitions and builds. Inspect actual IDE discovery manually.
 
 ### PKG-02 · Consumer and size regression · P1 · CI and review
 
@@ -97,6 +97,13 @@ Use only the isolated fake tool described in the [runner guide](README.md#dfu-la
 ### HOST-02 · OpenOCD argument forwarding · P1 · Review
 
 Copy each POSIX launcher to an isolated directory and substitute a recorder for the adjacent openocd.bin. Invoke with zero arguments, the seven expanded platform arguments including a path with spaces, then ten arguments including an empty one. Expect the recorder to receive exactly the same arguments in order. Force exit 7 and check that the launcher returns 7. Never invoke the bundled programmer for this case.
+
+### HOST-03 · Windows V3 uploader choice · P0 · Review
+
+1. Use a disposable copy of the isolated HOST-01 fixture. Install recording executables in it under both Windows uploader names. Disable serial reset, provide a matching simulated V3 listing and keep physical boards disconnected. Capture the selected executable name and arguments.
+2. Select V3 and repeat upload and programmer recipes using each Uploader option. The default **Proffie Fast** should use proffie-dfu.exe with `0x08000000:fast:leave`. **Proffie Default** should use the same executable with `0x08000000:leave`. **Original dfu-util 0.9** should use dfu-util.exe with the latter argument.
+3. Remove only the fake proffie-dfu.exe from the fixture and repeat the two Proffie choices. Expect fallback to the fake dfu-util.exe without the fast flag. Restore the fake, supply a 256 KiB listing and confirm zero downloads for all three choices. Repeat with a matching target and a transfer failure. Require the exact underlying error with no second download. Save logs and discard the fixture.
+4. Rate this as launcher evidence only. A successful mock cannot establish speed, flash contents or recovery. Verify those separately under HW-02 on authorized hardware.
 
 ### Bench cases · Manual only
 
