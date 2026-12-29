@@ -117,6 +117,7 @@ struct _stm32l4_sdmmc_t {
 };
 
 extern int stm32l4_sdmmc_initialize(uint32_t option);
+extern bool stm32l4_sdmmc_high_speed_selected(const uint8_t *response, uint32_t count);
 
 #if (DOSFS_CONFIG_STATISTICS == 1)
 

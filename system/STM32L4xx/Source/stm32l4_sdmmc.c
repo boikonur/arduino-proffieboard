@@ -140,6 +140,11 @@ static stm32l4_sdmmc_t stm32l4_sdmmc;
 #define STM32L4_SDMMC_CONTROL_PREFETCH 0x00000002
 #define STM32L4_SDMMC_CONTROL_CONTINUE 0x00000004
 
+#define STM32L4_SDMMC_RX_ERRORS (SDMMC_STA_DCRCFAIL | SDMMC_STA_DTIMEOUT | SDMMC_STA_RXOVERR)
+#define STM32L4_SDMMC_TX_ERRORS (SDMMC_STA_DCRCFAIL | SDMMC_STA_DTIMEOUT | SDMMC_STA_TXUNDERR)
+#define STM32L4_SDMMC_CLEAR_DATA (SDMMC_ICR_DBCKENDC | SDMMC_ICR_DATAENDC | SDMMC_ICR_DTIMEOUTC | \
+                                  SDMMC_ICR_DCRCFAILC | SDMMC_ICR_RXOVERRC | SDMMC_ICR_TXUNDERRC)
+
 static inline __attribute__((optimize("O3"),always_inline)) uint32_t stm32l4_sdmmc_slice(const uint8_t *data, uint32_t size, uint32_t start, uint32_t width)
 {
     uint32_t mask, shift;
@@ -173,6 +178,14 @@ static inline __attribute__((optimize("O3"),always_inline)) uint32_t stm32l4_sdm
     return mask & (0xffffffff >> (32 - width));
 }
 
+/* CMD6 mode 1 reports maximum current in bits 511:496 (zero means error).
+ * Function group 1 in bits 379:376 must confirm the requested bus speed. */
+bool stm32l4_sdmmc_high_speed_selected(const uint8_t *response, uint32_t count)
+{
+    return count == 64 && stm32l4_sdmmc_slice(response, 512, 496, 16) != 0 &&
+           stm32l4_sdmmc_slice(response, 512, 376, 4) == 1;
+}
+
 static bool stm32l4_sdmmc_detect(stm32l4_sdmmc_t *sdmmc);
 static void stm32l4_sdmmc_select(stm32l4_sdmmc_t *sdmmc);
 static void stm32l4_sdmmc_deselect(stm32l4_sdmmc_t *sdmmc);
@@ -204,9 +217,9 @@ static __attribute__((optimize("O3"))) uint32_t stm32l4_sdmmc_read_fifo(const st
 	{
 	    sdmmc_sta = SDMMC1->STA;
 	}
-	while (!(sdmmc_sta & (SDMMC_STA_DBCKEND | SDMMC_STA_DCRCFAIL | SDMMC_STA_DTIMEOUT)));
+	while (!(sdmmc_sta & (SDMMC_STA_DBCKEND | STM32L4_SDMMC_RX_ERRORS)));
 	
-	if (sdmmc_sta & (SDMMC_STA_DCRCFAIL | SDMMC_STA_DTIMEOUT))
+	if (sdmmc_sta & STM32L4_SDMMC_RX_ERRORS)
 	{
 	    goto failure;
 	}
@@ -221,15 +234,9 @@ static __attribute__((optimize("O3"))) uint32_t stm32l4_sdmmc_read_fifo(const st
     }
     else
     {
-	/* This code below is somewhat iffy. Problem at hand is that SDMMC_STA_DBCKEND
-	 * is per block, not per block sequence. So the idea is to clear this flags
-	 * in the middle of the last block. Since hardware control flow is in use,
-	 * the FIFO cannot overrun, and the flag is relieable cleared in the last
-	 * block.
-	 *
-	 * The loops below are organized so that the FIFO is first drained before
-	 * the DCRCFAIL/DTIMEOUT is attended to. Thus a CRCFAIL will be reported
-	 * after all the data for the failing block is read.
+	/* DBCKEND is sticky and per block. Clear it halfway through the
+	 * last sector, when more than a FIFO's worth is still outstanding.
+	 * This also works for a continuing CMD18 with no DATAEND yet.
 	 */
 	data32 = (uint32_t*)((void*)data);
 	data32_e = (uint32_t*)((void*)(data + count)) - 64;
@@ -253,7 +260,7 @@ static __attribute__((optimize("O3"))) uint32_t stm32l4_sdmmc_read_fifo(const st
 	    }
 	    else
 	    {
-		if (sdmmc_sta & (SDMMC_STA_DCRCFAIL | SDMMC_STA_DTIMEOUT))
+		if (sdmmc_sta & STM32L4_SDMMC_RX_ERRORS)
 		{
 		    goto failure;
 		}
@@ -284,7 +291,7 @@ static __attribute__((optimize("O3"))) uint32_t stm32l4_sdmmc_read_fifo(const st
 	    }
 	    else
 	    {
-		if (sdmmc_sta & (SDMMC_STA_DCRCFAIL | SDMMC_STA_DTIMEOUT))
+		if (sdmmc_sta & STM32L4_SDMMC_RX_ERRORS)
 		{
 		    goto failure;
 		}
@@ -292,6 +299,25 @@ static __attribute__((optimize("O3"))) uint32_t stm32l4_sdmmc_read_fifo(const st
 	    
 	}
 	while (data32 != data32_e);
+
+	/* The final FIFO burst can precede the CRC result. Only the CRC
+	 * trailer is outstanding here, so also bound a missing status flag.
+	 */
+	unsigned int polls = 1024;
+	do
+	{
+	    sdmmc_sta = SDMMC1->STA;
+	    if (sdmmc_sta & (SDMMC_STA_DBCKEND | STM32L4_SDMMC_RX_ERRORS))
+	    {
+		break;
+	    }
+	}
+	while (--polls);
+
+	if (!polls)
+	{
+	    sdmmc_sta |= SDMMC_STA_DTIMEOUT;
+	}
     }
 
 failure:
@@ -315,7 +341,7 @@ static __attribute__((optimize("O3"))) uint32_t stm32l4_sdmmc_write_fifo(const s
 	{
 	    sdmmc_sta = SDMMC1->STA;
 	    
-	    if (sdmmc_sta & SDMMC_STA_DTIMEOUT)
+	    if (sdmmc_sta & STM32L4_SDMMC_TX_ERRORS)
 	    {
 		goto failure;
 	    }
@@ -331,6 +357,11 @@ static __attribute__((optimize("O3"))) uint32_t stm32l4_sdmmc_write_fifo(const s
 	{
 	    sdmmc_sta = SDMMC1->STA;
 
+	    if (sdmmc_sta & STM32L4_SDMMC_TX_ERRORS)
+	    {
+		goto failure;
+	    }
+
 	    if (sdmmc_sta & SDMMC_STA_TXFIFOHE)
 	    {
 		SDMMC1->FIFO = data32[0];
@@ -344,13 +375,6 @@ static __attribute__((optimize("O3"))) uint32_t stm32l4_sdmmc_write_fifo(const s
 		
 		data32 += 8;
 	    }
-	    else
-	    {
-		if (sdmmc_sta & (SDMMC_STA_DCRCFAIL | SDMMC_STA_DTIMEOUT))
-		{
-		    goto failure;
-		}
-	    }
 	}
 	while (data32 != data32_e);
 	
@@ -358,14 +382,14 @@ static __attribute__((optimize("O3"))) uint32_t stm32l4_sdmmc_write_fifo(const s
 	{
 	    sdmmc_sta = SDMMC1->STA;
 
-	    if (sdmmc_sta & (SDMMC_STA_DCRCFAIL | SDMMC_STA_DTIMEOUT))
+	    if (sdmmc_sta & STM32L4_SDMMC_TX_ERRORS)
 	    {
 		goto failure;
 	    }
 	}
 	while (!(sdmmc_sta & SDMMC_STA_DBCKEND));
 	
-	SDMMC1->ICR = SDMMC_ICR_DBCKENDC | SDMMC_ICR_DATAENDC | SDMMC_ICR_DTIMEOUTC | SDMMC_ICR_DCRCFAILC;
+	SDMMC1->ICR = STM32L4_SDMMC_CLEAR_DATA;
 	
 	count -= 512;
     }
@@ -690,31 +714,24 @@ static int stm32l4_sdmmc_receive(stm32l4_sdmmc_t *sdmmc, uint8_t index, const ui
     {
 	sdmmc_sta = stm32l4_sdmmc_read_fifo(sdmmc, data, count, &offset);
 
-	if (sdmmc_sta & (SDMMC_STA_DCRCFAIL | SDMMC_STA_DTIMEOUT))
+	if (sdmmc_sta & STM32L4_SDMMC_RX_ERRORS)
 	{
 	    SDMMC1->DCTRL = 0;
-	    SDMMC1->ICR = SDMMC_ICR_DBCKENDC | SDMMC_ICR_DATAENDC | SDMMC_ICR_DTIMEOUTC | SDMMC_ICR_DCRCFAILC;
+	    SDMMC1->ICR = STM32L4_SDMMC_CLEAR_DATA;
 
 	    if (sdmmc_sta & SDMMC_STA_DCRCFAIL)
 	    {
 		STM32L4_SDMMC_STATISTICS_COUNT(sdcard_receive_crcfail);
-
-		if (offset > blksz)
-		{
-		    *p_count = (offset & ~(blksz - 1)) - blksz;
-		}
-		else
-		{
-		    *p_count = 0;
-		}
 	    }
-	    
 	    if (sdmmc_sta & SDMMC_STA_DTIMEOUT)
 	    {
 		STM32L4_SDMMC_STATISTICS_COUNT(sdcard_receive_timeout);
-
-		*p_count = (offset & ~(blksz - 1));
 	    }
+
+	    /* A full buffer can still lack a valid final block. Retry from
+	     * the last whole block on every receive fault, even a timeout.
+	     */
+	    *p_count = (offset >= blksz) ? ((offset & ~(blksz - 1)) - blksz) : 0;
 
 	    status = stm32l4_sdmmc_command(sdmmc, SD_CMD_STOP_TRANSMISSION, 0, SD_WAIT_RESPONSE_SHORT);
 
@@ -756,7 +773,7 @@ static int stm32l4_sdmmc_receive(stm32l4_sdmmc_t *sdmmc, uint8_t index, const ui
 	    if (!(control & (STM32L4_SDMMC_CONTROL_PREFETCH | STM32L4_SDMMC_CONTROL_CONTINUE)))
 	    {
 		SDMMC1->DCTRL = 0;
-		SDMMC1->ICR = SDMMC_ICR_DBCKENDC | SDMMC_ICR_DATAENDC | SDMMC_ICR_DTIMEOUTC | SDMMC_ICR_DCRCFAILC;
+		SDMMC1->ICR = STM32L4_SDMMC_CLEAR_DATA;
 	    }
 
 	    *p_count = count;
@@ -765,7 +782,7 @@ static int stm32l4_sdmmc_receive(stm32l4_sdmmc_t *sdmmc, uint8_t index, const ui
     else
     {
 	SDMMC1->DCTRL = 0;
-	SDMMC1->ICR = SDMMC_ICR_DBCKENDC | SDMMC_ICR_DATAENDC | SDMMC_ICR_DTIMEOUTC | SDMMC_ICR_DCRCFAILC;
+	SDMMC1->ICR = STM32L4_SDMMC_CLEAR_DATA;
 
 	*p_count = 0;
     }
@@ -784,23 +801,20 @@ static int stm32l4_sdmmc_transmit(stm32l4_sdmmc_t *sdmmc, const uint8_t *data, u
 
     sdmmc_sta = stm32l4_sdmmc_write_fifo(sdmmc, data, count);
 
-    if (sdmmc_sta & (SDMMC_STA_DCRCFAIL | SDMMC_STA_DTIMEOUT))
+    if (sdmmc_sta & STM32L4_SDMMC_TX_ERRORS)
     {
 	SDMMC1->DCTRL = 0;
-	SDMMC1->ICR = SDMMC_ICR_DBCKENDC | SDMMC_ICR_DATAENDC | SDMMC_ICR_DTIMEOUTC | SDMMC_ICR_DCRCFAILC;
+	SDMMC1->ICR = STM32L4_SDMMC_CLEAR_DATA;
+	*p_check = true;
 
         if (sdmmc_sta & SDMMC_STA_DCRCFAIL)
 	{
 	    STM32L4_SDMMC_STATISTICS_COUNT(sdcard_transmit_crcfail);
-
-	    *p_check = true;
 	}
 
         if (sdmmc_sta & SDMMC_STA_DTIMEOUT)
 	{
 	    STM32L4_SDMMC_STATISTICS_COUNT(sdcard_transmit_timeout);
-
-	    *p_check = true;
 	}
 
 	if (!stop)
@@ -827,7 +841,7 @@ static int stm32l4_sdmmc_transmit(stm32l4_sdmmc_t *sdmmc, const uint8_t *data, u
 		    if ((SDMMC1->RESP1 & SD_R1_CURRENT_STATE_MASK) != SD_R1_CURRENT_STATE_PRG)
 		    {
 			SDMMC1->DCTRL = 0;
-			SDMMC1->ICR = SDMMC_ICR_DBCKENDC | SDMMC_ICR_DATAENDC | SDMMC_ICR_DTIMEOUTC | SDMMC_ICR_DCRCFAILC;
+			SDMMC1->ICR = STM32L4_SDMMC_CLEAR_DATA;
 
 			sdmmc->state = STM32L4_SDMMC_STATE_READY;
 
@@ -890,7 +904,7 @@ static int stm32l4_sdmmc_read_stop(stm32l4_sdmmc_t *sdmmc)
     STM32L4_SDMMC_STATISTICS_COUNT(sdcard_read_stop);
 
     SDMMC1->DCTRL = 0;
-    SDMMC1->ICR = SDMMC_ICR_DBCKENDC | SDMMC_ICR_DATAENDC | SDMMC_ICR_DTIMEOUTC | SDMMC_ICR_DCRCFAILC;
+    SDMMC1->ICR = STM32L4_SDMMC_CLEAR_DATA;
     
     status = stm32l4_sdmmc_command(sdmmc, SD_CMD_STOP_TRANSMISSION, 0, SD_WAIT_RESPONSE_SHORT);
 
@@ -969,7 +983,7 @@ static int stm32l4_sdmmc_write_sync(stm32l4_sdmmc_t *sdmmc)
 		}
 		
 		SDMMC1->DCTRL = 0;
-		SDMMC1->ICR = SDMMC_ICR_DBCKENDC | SDMMC_ICR_DATAENDC | SDMMC_ICR_DTIMEOUTC | SDMMC_ICR_DCRCFAILC;
+		SDMMC1->ICR = STM32L4_SDMMC_CLEAR_DATA;
 		
 		sdmmc->state = STM32L4_SDMMC_STATE_READY;
 		
@@ -1305,7 +1319,7 @@ static int stm32l4_sdmmc_reset(stm32l4_sdmmc_t *sdmmc, uint32_t media)
 		{
 		    status = stm32l4_sdmmc_receive(sdmmc, SD_CMD_SWITCH_FUNC, 0x80fffff1, data, 64, &count, STM32L4_SDMMC_CONTROL_STOP);
 		    
-		    if ((status == F_NO_ERROR) && (count == 64) && stm32l4_sdmmc_slice(data, 512, 496, 16))
+		    if ((status == F_NO_ERROR) && stm32l4_sdmmc_high_speed_selected(data, count))
 		    {
 			stm32l4_sdmmc_mode(sdmmc, STM32L4_SDMMC_MODE_DATA_TRANSFER_WIDE_HS);
 		    }
@@ -1949,7 +1963,7 @@ static int stm32l4_sdmmc_write(void *context, uint32_t address, const uint8_t *d
 						  ((uint32_t)temp[2] <<  8) |
 						  ((uint32_t)temp[3] <<  0));
 
-					if (offset >= sdmmc->count)
+					if ((offset >= sdmmc->count) && ((offset - sdmmc->count) <= length))
 					{
 					    offset -= sdmmc->count;
 
