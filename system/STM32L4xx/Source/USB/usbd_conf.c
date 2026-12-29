@@ -113,13 +113,18 @@ static void USBD_VBUSCallback(void) {
   }
   else
   {
-    if (usbd_sof_countdown > 0) {
-      usbd_sof_countdown--;
-    } else {
-      // No sof in 500ms, kill USB
-      vbus_detected = 0;
+    /* A configured host stops sending SOFs during suspend. Keep polling
+     * the VBUS pin for removal, but do not reset a sleeping connection.
+     * Retain the timeout for a host that never finished enumeration. */
+    if ((USBD_Device.dev_state != USBD_STATE_SUSPENDED) ||
+        (USBD_Device.dev_old_state != USBD_STATE_CONFIGURED)) {
+      if (usbd_sof_countdown > 0) {
+        usbd_sof_countdown--;
+      } else {
+        vbus_detected = 0;
+      }
     }
-    
+
     if (!vbus_detected)
     {
 #if defined(STM32L476xx) || defined(STM32L496xx)
@@ -450,6 +455,11 @@ void HAL_PCD_ResetCallback(PCD_HandleTypeDef *hpcd)
  */
 void HAL_PCD_SuspendCallback(PCD_HandleTypeDef *hpcd)
 { 
+  /* A duplicate suspend must not overwrite the state to restore. */
+  if (((USBD_HandleTypeDef *)hpcd->pData)->dev_state == USBD_STATE_SUSPENDED) {
+    return;
+  }
+
   if (usbd_suspend_callback) {
     (*usbd_suspend_callback)();
   }
@@ -472,6 +482,11 @@ void HAL_PCD_SuspendCallback(PCD_HandleTypeDef *hpcd)
  */
 void HAL_PCD_ResumeCallback(PCD_HandleTypeDef *hpcd)
 {
+  /* A reset can precede a pending wakeup in the same interrupt. */
+  if (((USBD_HandleTypeDef *)hpcd->pData)->dev_state != USBD_STATE_SUSPENDED) {
+    return;
+  }
+
   if (usbd_pin_vbus != GPIO_PIN_NONE)
   {
       if ((USBD_Device.dev_state == USBD_STATE_SUSPENDED) && (USBD_Device.dev_old_state == USBD_STATE_CONFIGURED))

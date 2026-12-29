@@ -131,12 +131,13 @@ size_t Uart::read(uint8_t *buffer, size_t size)
 
 void Uart::flush()
 {
-    if (armv7m_core_priority() <= STM32L4_UART_IRQ_PRIORITY) {
-	while ((_tx_count != 0) || (_tx_size2 != 0) || !stm32l4_uart_done(_uart)) {
+    const bool poll = armv7m_core_priority() <= STM32L4_UART_IRQ_PRIORITY;
+
+    // An unopened or disabled UART has no pending interrupts to drain.
+    while ((_uart->state >= UART_STATE_READY) && !done()) {
+	if (poll) {
 	    stm32l4_uart_poll(_uart);
-	}
-    } else {
-	while ((_tx_count != 0) || (_tx_size2 != 0) || !stm32l4_uart_done(_uart)) {
+	} else {
 	    armv7m_core_yield();
 	}
     }
