@@ -38,6 +38,17 @@
 // Don't allow blocking when serial is not connected.
 #define SHOULD_BLOCK() (_blocking && __get_IPSR() == 0 && this->operator bool())
 
+// Serialize ring mutations and endpoint submission with SOF, completion and
+// reset. Never wait for USB or run a sketch callback with this guard held.
+namespace {
+class CDCGuard {
+    uint32_t primask;
+public:
+    CDCGuard() : primask(__get_PRIMASK()) { __disable_irq(); }
+    ~CDCGuard() { __set_PRIMASK(primask); }
+};
+}
+
 extern int (*stm32l4_stdio_put)(char, FILE*);
 
 static int serialusb_stdio_put(char data, FILE *fp)
@@ -48,6 +59,7 @@ static int serialusb_stdio_put(char data, FILE *fp)
 CDC::CDC(bool serialEvent)
 {
     _blocking = true;
+    _tx_session = 0;
 
     _tx_read = 0;
     _tx_write = 0;
@@ -72,6 +84,7 @@ CDC::CDC(bool serialEvent)
 WEBUSB::WEBUSB()
 {
     _blocking = true;
+    _tx_session = 0;
 
     _tx_read = 0;
     _tx_write = 0;
@@ -99,7 +112,8 @@ void CDC_BASE::begin(unsigned long baudrate, uint16_t config)
     /* If USBD_CDC has already been enabled/initialized by STDIO, just add the notify.
      */
     if (_usbd_cdc.state == USBD_CDC_STATE_INIT) {
-        stm32l4_usbd_cdc_enable(&_usbd_cdc, &_rx_data[0], sizeof(_rx_data), 0, CDC_BASE::_event_callback, (void*)this, (USBD_CDC_EVENT_SOF | USBD_CDC_EVENT_RECEIVE | USBD_CDC_EVENT_TRANSMIT));
+        CDCGuard guard;
+        stm32l4_usbd_cdc_enable(&_usbd_cdc, &_rx_data[0], sizeof(_rx_data), 0, CDC_BASE::_event_callback, (void*)this, (USBD_CDC_EVENT_RESET | USBD_CDC_EVENT_SOF | USBD_CDC_EVENT_RECEIVE | USBD_CDC_EVENT_TRANSMIT));
 
 	if (stm32l4_stdio_put == NULL) {
 	    stm32l4_stdio_put = serialusb_stdio_put;
@@ -107,7 +121,8 @@ void CDC_BASE::begin(unsigned long baudrate, uint16_t config)
     } else {
 	flush();
 
-	stm32l4_usbd_cdc_notify(&_usbd_cdc, CDC_BASE::_event_callback, (void*)this, (USBD_CDC_EVENT_SOF | USBD_CDC_EVENT_RECEIVE | USBD_CDC_EVENT_TRANSMIT));
+	CDCGuard guard;
+	stm32l4_usbd_cdc_notify(&_usbd_cdc, CDC_BASE::_event_callback, (void*)this, (USBD_CDC_EVENT_RESET | USBD_CDC_EVENT_SOF | USBD_CDC_EVENT_RECEIVE | USBD_CDC_EVENT_TRANSMIT));
     }
 }
 
@@ -119,7 +134,14 @@ void CDC_BASE::end()
 	stm32l4_stdio_put = NULL;
     }
 
-    stm32l4_usbd_cdc_disable(&_usbd_cdc);
+    Completion release;
+    {
+        CDCGuard guard;
+        stm32l4_usbd_cdc_disable(&_usbd_cdc);
+        ++_tx_session;
+        release = clearTransmit();
+    }
+    releaseBuffer(release);
 }
 
 int CDC_BASE::available()
@@ -129,12 +151,10 @@ int CDC_BASE::available()
 
 int CDC_BASE::availableForWrite(void)
 {
-    if (_usbd_cdc.state != USBD_CDC_STATE_READY) {
-	return 0;
-    }
-
-    if (_tx_size2 != 0) {
-	return 0;
+    // A transfer staged before end() may still be owned by the HAL.
+    if ((_usbd_cdc.state != USBD_CDC_STATE_READY) || _tx_size2 ||
+        (!_tx_size && !stm32l4_usbd_cdc_done(&_usbd_cdc))) {
+        return 0;
     }
 
     return CDC_TX_BUFFER_SIZE - _tx_count;
@@ -142,6 +162,7 @@ int CDC_BASE::availableForWrite(void)
 
 int CDC_BASE::peek()
 {
+    CDCGuard guard;
     return stm32l4_usbd_cdc_peek(&_usbd_cdc);
 }
 
@@ -149,28 +170,26 @@ int CDC_BASE::read()
 {
     uint8_t data;
 
-    if (!stm32l4_usbd_cdc_count(&_usbd_cdc)) {
-	return -1;
-    }
-
-    stm32l4_usbd_cdc_receive(&_usbd_cdc, &data, 1);
-
-    return data;
+    return read(&data, 1) ? data : -1;
 }
 
 size_t CDC_BASE::read(uint8_t *buffer, size_t size)
 {
-    return stm32l4_usbd_cdc_receive(&_usbd_cdc, buffer, size);
+    // A reset may clear the RX indices and count between copy and consume.
+    CDCGuard guard;
+    return stm32l4_usbd_cdc_receive(&_usbd_cdc, buffer, size > sizeof(_rx_data) ? sizeof(_rx_data) : size);
 }
 
 void CDC_BASE::flush()
 {
-    if (armv7m_core_priority() <= STM32L4_USB_IRQ_PRIORITY) {
-	while ((_tx_count != 0) || (_tx_size2 != 0) || !stm32l4_usbd_cdc_done(&_usbd_cdc)) {
+    const uint8_t session = _tx_session;
+    const bool poll = armv7m_core_priority() <= STM32L4_USB_IRQ_PRIORITY;
+
+    // The host can stop reading on suspend, reset or a falling DTR edge.
+    while ((session == _tx_session) && stm32l4_usbd_cdc_can_flush(&_usbd_cdc) && !done()) {
+	if (poll) {
 	    stm32l4_usbd_cdc_poll(&_usbd_cdc);
-	}
-    } else {
-	while ((_tx_count != 0) || (_tx_size2 != 0) || !stm32l4_usbd_cdc_done(&_usbd_cdc)) {
+	} else {
 	    armv7m_core_yield();
 	}
     }
@@ -183,106 +202,43 @@ size_t CDC_BASE::write(const uint8_t data)
 
 size_t CDC_BASE::write(const uint8_t *buffer, size_t size)
 {
-    unsigned int tx_read, tx_write, tx_count, tx_size;
-    size_t count;
-
-    if (_usbd_cdc.state != USBD_CDC_STATE_READY) {
-	return 0;
-    }
-
-    if (size == 0) {
-	return 0;
-    }
-
-    if (_tx_size2 != 0) {
-        if (!SHOULD_BLOCK()) {
-          return 0;
-        }
-	
-	while (_tx_size2 != 0) {
-	    armv7m_core_yield();
-	}
-    }
-      
-    count = 0;
+    const uint8_t session = _tx_session;
+    size_t count = 0;
 
     while (count < size) {
+        {
+            CDCGuard guard;
+            if ((_usbd_cdc.state != USBD_CDC_STATE_READY) || (session != _tx_session)) {
+                break;
+            }
 
-	tx_count = CDC_TX_BUFFER_SIZE - _tx_count;
+            size_t space = availableForWrite();
+            if (space) {
+                unsigned int offset = _tx_write;
+                if (space > CDC_TX_BUFFER_SIZE - offset) {
+                    space = CDC_TX_BUFFER_SIZE - offset;
+                }
+                if (space > size - count) {
+                    space = size - count;
+                }
 
-	if (tx_count == 0) {
+                memcpy(&_tx_data[offset], &buffer[count], space);
+                _tx_write = (offset + space) & (CDC_TX_BUFFER_SIZE - 1);
+                _tx_count += space;
 
-            if (!SHOULD_BLOCK()) {
-		break;
-	    }
+                if (!_tx_size && (_tx_count >= CDC_TX_PACKET_SMALL) && !startTransmit()) {
+                    clearTransmit();
+                    break;
+                }
+                count += space;
+                continue;
+            }
+        }
 
-	    if (stm32l4_usbd_cdc_done(&_usbd_cdc)) {
-		tx_size = _tx_count;
-		tx_read = _tx_read;
-
-		if (tx_size > (CDC_TX_BUFFER_SIZE - tx_read)) {
-		    tx_size = (CDC_TX_BUFFER_SIZE - tx_read);
-		}
-		
-		if (tx_size > CDC_TX_PACKET_SIZE) {
-		    tx_size = CDC_TX_PACKET_SIZE;
-		}
-		
-		_tx_size = tx_size;
-		
-		if (!stm32l4_usbd_cdc_transmit(&_usbd_cdc, &_tx_data[tx_read], tx_size)) {
-		    _tx_size = 0;
-		    _tx_count = 0;
-		    _tx_read = _tx_write;
-		}
-	    }
-
-	    while (CDC_TX_BUFFER_SIZE == _tx_count && SHOULD_BLOCK()) {
-		armv7m_core_yield();
-	    }
-
-	    tx_count = CDC_TX_BUFFER_SIZE - _tx_count;
-	}
-
-	tx_write = _tx_write;
-
-	if (tx_count > (CDC_TX_BUFFER_SIZE - tx_write)) {
-	    tx_count = (CDC_TX_BUFFER_SIZE - tx_write);
-	}
-
-	if (tx_count > (size - count)) {
-	    tx_count = (size - count);
-	}
-
-	memcpy(&_tx_data[tx_write], &buffer[count], tx_count);
-	count += tx_count;
-      
-	_tx_write = (unsigned int)(tx_write + tx_count) & (CDC_TX_BUFFER_SIZE -1);
-
-	armv7m_atomic_add(&_tx_count, tx_count);
-    }
-
-    if (stm32l4_usbd_cdc_done(&_usbd_cdc)) {
-	tx_size = _tx_count;
-	tx_read = _tx_read;
-	
-	if (tx_size >= CDC_TX_PACKET_SMALL) {
-	    if (tx_size > (CDC_TX_BUFFER_SIZE - tx_read)) {
-		tx_size = (CDC_TX_BUFFER_SIZE - tx_read);
-	    }
-	    
-	    if (tx_size > CDC_TX_PACKET_SIZE) {
-		tx_size = CDC_TX_PACKET_SIZE;
-	    }
-	    
-	    _tx_size = tx_size;
-	    
-	    if (!stm32l4_usbd_cdc_transmit(&_usbd_cdc, &_tx_data[tx_read], tx_size)) {
-		_tx_size = 0;
-		_tx_count = 0;
-		_tx_read = _tx_write;
-	    }
-	}
+        if (!SHOULD_BLOCK()) {
+            break;
+        }
+        armv7m_core_yield();
     }
 
     return count;
@@ -290,30 +246,80 @@ size_t CDC_BASE::write(const uint8_t *buffer, size_t size)
 
 bool CDC_BASE::write(const uint8_t *buffer, size_t size, void(*callback)(void))
 {
-    if (_usbd_cdc.state != USBD_CDC_STATE_READY) {
-	return false;
-    }
-
-    if (size == 0) {
-	return false;
-    }
-
-    if (_tx_size2 != 0) {
-	return false;
+    CDCGuard guard;
+    if ((_usbd_cdc.state != USBD_CDC_STATE_READY) || !buffer || !size || _tx_size2) {
+        return false;
     }
 
     _completionCallback = callback;
     _tx_data2 = buffer;
     _tx_size2 = size;
 
-    if (stm32l4_usbd_cdc_done(&_usbd_cdc)) {
-	if (!stm32l4_usbd_cdc_transmit(&_usbd_cdc, _tx_data2, _tx_size2)) {
-	    _tx_data2 = NULL;
-	    _tx_size2 = 0;
-	}
+    // Drain even a short packet already in the ring before the borrowed data.
+    if (!_tx_size && (!stm32l4_usbd_cdc_done(&_usbd_cdc) || !startTransmit())) {
+        _completionCallback = NULL;
+        _tx_data2 = NULL;
+        _tx_size2 = 0;
+        return false;
     }
 
     return true;
+}
+
+// Called with CDCGuard held. A nonempty ring takes precedence over an
+// asynchronous write. While that write is outstanding no new bytes can enter
+// the ring, so its storage can stage chunks without allocating a second FIFO.
+// Even if end() runs while suspended the HAL never reads the caller's buffer.
+bool CDC_BASE::startTransmit()
+{
+    unsigned int offset = 0;
+    unsigned int size;
+
+    if (_tx_count) {
+        offset = _tx_read;
+        size = _tx_count;
+        if (size > CDC_TX_BUFFER_SIZE - offset) {
+            size = CDC_TX_BUFFER_SIZE - offset;
+        }
+    } else {
+        size = _tx_size2;
+    }
+    if (size > CDC_TX_PACKET_SIZE) {
+        size = CDC_TX_PACKET_SIZE;
+    }
+    if (!_tx_count) {
+        memcpy(_tx_data, _tx_data2, size);
+    }
+    if (!stm32l4_usbd_cdc_transmit(&_usbd_cdc, &_tx_data[offset], size)) {
+        return false;
+    }
+
+    _tx_size = size;
+    _tx_timeout = 0;
+    return true;
+}
+
+CDC_BASE::Completion CDC_BASE::clearTransmit()
+{
+    Completion release = _completionCallback;
+    _tx_count = 0;
+    _tx_read = _tx_write;
+    _tx_timeout = 0;
+    _tx_zlp = false;
+    _tx_size = 0;
+    _tx_size2 = 0;
+    _tx_data2 = NULL;
+    _completionCallback = NULL;
+    return release;
+}
+
+void CDC_BASE::releaseBuffer(Completion callback)
+{
+    if (callback && !armv7m_pendsv_enqueue((armv7m_pendsv_routine_t)callback, NULL, 0)) {
+        // No subsequent SOF is guaranteed after disconnect. All ownership
+        // has been cleared so even a reentrant callback sees an idle queue.
+        callback();
+    }
 }
 
 bool CDC_BASE::done()
@@ -345,94 +351,53 @@ void CDC_BASE::blockOnOverrun(bool block)
 
 void CDC_BASE::EventCallback(uint32_t events)
 {
-    unsigned int tx_read, tx_size;
-
-    if (events & USBD_CDC_EVENT_RECEIVE) {
-	if (_receiveCallback) {
-	    armv7m_pendsv_enqueue((armv7m_pendsv_routine_t)_receiveCallback, NULL, 0);
-	}
+    if ((events & USBD_CDC_EVENT_RECEIVE) && _receiveCallback) {
+        armv7m_pendsv_enqueue((armv7m_pendsv_routine_t)_receiveCallback, NULL, 0);
     }
 
-    if (events & USBD_CDC_EVENT_TRANSMIT) {
+    Completion release = NULL;
+    {
+        CDCGuard guard;
+        if (events & USBD_CDC_EVENT_RESET) {
+            ++_tx_session;
+            release = clearTransmit();
+        } else if ((events & USBD_CDC_EVENT_TRANSMIT) && _tx_size) {
+            // A full final packet leaves a larger CDC host read pending.
+            // Keep the final chunk accounted for until the terminating
+            // zero-length packet completes. New writes can queue behind it.
+            const bool last = (_tx_count + _tx_size2 == _tx_size);
+            if (!_tx_zlp && last && this == &Serial &&
+                (_tx_size % USBD_CDC_DATA_MAX_PACKET_SIZE == 0) &&
+                stm32l4_usbd_cdc_transmit(&_usbd_cdc, _tx_data, 0)) {
+                _tx_zlp = true;
+                return;
+            }
+            _tx_zlp = false;
+            if (_tx_count) {
+                _tx_read = (_tx_read + _tx_size) & (CDC_TX_BUFFER_SIZE - 1);
+                _tx_count -= _tx_size;
+            } else {
+                _tx_data2 += _tx_size;
+                _tx_size2 -= _tx_size;
+            }
+            _tx_size = 0;
 
-	_tx_timeout = 0;
-
-	tx_size = _tx_size;
-
-	if (tx_size != 0) {
-	    _tx_read = (_tx_read + tx_size) & (CDC_TX_BUFFER_SIZE -1);
-      
-	    armv7m_atomic_sub(&_tx_count, tx_size);
-      
-	    _tx_size = 0;
-
-	    if (_usbd_cdc.state == USBD_CDC_STATE_READY) {
-		if (_tx_count != 0) {
-		    tx_size = _tx_count;
-		    tx_read = _tx_read;
-		    
-		    if (tx_size > (CDC_TX_BUFFER_SIZE - tx_read)) {
-			tx_size = (CDC_TX_BUFFER_SIZE - tx_read);
-		    }
-		    
-		    if (tx_size > CDC_TX_PACKET_SIZE) {
-			tx_size = CDC_TX_PACKET_SIZE;
-		    }
-		    
-		    _tx_size = tx_size;
-		    
-		    stm32l4_usbd_cdc_transmit(&_usbd_cdc, &_tx_data[tx_read], tx_size);
-		} else {
-		    if (_tx_size2 != 0) {
-			stm32l4_usbd_cdc_transmit(&_usbd_cdc, _tx_data2, _tx_size2);
-		    }
-		}
-	    } else {
-		_tx_count = 0;
-		_tx_read = _tx_write;
-	    }
-	} else {
-	    _tx_size2 = 0;
-	    _tx_data2 = NULL;
-
-	    if (_completionCallback) {
-		armv7m_pendsv_enqueue((armv7m_pendsv_routine_t)_completionCallback, NULL, 0);
-		
-		_completionCallback = NULL;
-	    }
-	}
+            if ((!_tx_count && !_tx_size2) || !startTransmit()) {
+                release = clearTransmit();
+            }
+        } else if ((events & USBD_CDC_EVENT_SOF) && _tx_count && !_tx_size) {
+            // Coalesce short writes for up to eight frames.
+            if ((++_tx_timeout >= 8) && !startTransmit()) {
+                release = clearTransmit();
+            }
+        }
     }
-
-    if (events & USBD_CDC_EVENT_SOF) {
-	if (_tx_count && !_tx_size && !_tx_size2) {
-
-	    _tx_timeout++;
-
-	    // Small packets get only send after 8ms latency
-	    if (_tx_timeout >= 8)
-	    {
-		tx_size = _tx_count;
-		tx_read = _tx_read;
-		    
-		if (tx_size > (CDC_TX_BUFFER_SIZE - tx_read)) {
-		    tx_size = (CDC_TX_BUFFER_SIZE - tx_read);
-		}
-	    
-		if (tx_size > CDC_TX_PACKET_SIZE) {
-		    tx_size = CDC_TX_PACKET_SIZE;
-		}
-	    
-		_tx_size = tx_size;
-	    
-		stm32l4_usbd_cdc_transmit(&_usbd_cdc, &_tx_data[tx_read], tx_size);
-	    }
-	}
-    }
+    releaseBuffer(release);
 }
 
 void CDC_BASE::_event_callback(void *context, uint32_t events)
 {
-    reinterpret_cast<class CDC*>(context)->EventCallback(events);
+    static_cast<CDC_BASE*>(context)->EventCallback(events);
 }
 
 CDC_BASE::operator bool()

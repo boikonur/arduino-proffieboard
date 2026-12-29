@@ -50,7 +50,8 @@ volatile armv7m_pendsv_routine_t * armv7m_pendsv_enqueue(armv7m_pendsv_routine_t
 {
     volatile armv7m_pendsv_entry_t *pendsv_write, *pendsv_write_next;
 
-    __asm__ volatile ("cpsid i" : : : "memory");
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
     do
     {
         pendsv_write = armv7m_pendsv_control.pendsv_write;
@@ -63,7 +64,7 @@ volatile armv7m_pendsv_routine_t * armv7m_pendsv_enqueue(armv7m_pendsv_routine_t
 
 	if (pendsv_write_next == armv7m_pendsv_control.pendsv_read)
 	{
-            __asm__ volatile ("cpsie i" : : : "memory");
+            __set_PRIMASK(primask);
 	    return NULL;
 	}
     }
@@ -72,7 +73,7 @@ volatile armv7m_pendsv_routine_t * armv7m_pendsv_enqueue(armv7m_pendsv_routine_t
     pendsv_write->routine = routine;
     pendsv_write->context = context;
     pendsv_write->data = data;
-    __asm__ volatile ("cpsie i" : : : "memory");
+    __set_PRIMASK(primask);
 
     SCB->ICSR = SCB_ICSR_PENDSVSET_Msk;
 

@@ -217,11 +217,12 @@ const uint8_t *USBD_WEBUSB_MS_OS_20_DESCRIPTOR(uint16_t *length) {
 } 
 
 // Default landing page
-SetWebUSBLandingPage2(1, "https://webusb.github.io/arduino/demos/console/", __attribute__((weak)));
+SetWebUSBLandingPage2(1, "webusb.github.io/arduino/demos/console/", __attribute__((weak)));
 
 const uint8_t *USBD_WEBUSB_LandingPageDescriptor(uint16_t *length) {
-  *length = WEBUSB_landingpage.length;
-  return (uint8_t*)&WEBUSB_landingpage;
+  const uint8_t *page = WEBUSB_url_descriptor;
+  *length = page[0];
+  return page;
 } 
 #endif
   

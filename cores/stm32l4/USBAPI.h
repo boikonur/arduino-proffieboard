@@ -92,12 +92,16 @@ struct __attribute__((packed)) WebUSBLandingPage {
   char url[LEN];
 };
 
-// For internal use
-#define SetWebUSBLandingPage2(HTTPS, STR, ATTRS)				\
-WebUSBLandingPage<sizeof(STR)> WEBUSB_landingpage ATTRS = { sizeof(STR) - sizeof("") + 3, 3, HTTPS, STR }
+// Keep the weak symbol's type independent of the sketch's URL length.
+#define SetWebUSBLandingPage2(HTTPS, STR, ATTRS)                            \
+static const WebUSBLandingPage<sizeof(STR)> WEBUSB_landingpage = {          \
+  sizeof(STR) - 1 + 3, 3, HTTPS, STR                                        \
+};                                                                          \
+extern "C" const uint8_t * const WEBUSB_url_descriptor ATTRS =               \
+  reinterpret_cast<const uint8_t *>(&WEBUSB_landingpage)
 
-// Use this one
-#define SetWebUSBLandingPage(HTTPS, STR)  SetWebUsbLandingPate2(HTTPS,STR,ATTRS)
+// Use at file scope. Omit the scheme from STR for HTTP (0) or HTTPS (1).
+#define SetWebUSBLandingPage(HTTPS, STR) SetWebUSBLandingPage2(HTTPS, STR, )
 
 #endif
 
@@ -171,7 +175,11 @@ public:
     // STM32L4 EXTENSTION: non-blocking multi-byte read
     size_t read(uint8_t *buffer, size_t size);
 
-    // STM32L4 EXTENSTION: asynchronous write with callback
+    // An accepted asynchronous write borrows the buffer until the release
+    // callback. Suspend pauses it. Completion, reset, end or a failed queued
+    // submission release it once. Release does not guarantee delivery.
+    // Keep callbacks short and IRQ-safe. If PendSV is full the callback
+    // runs directly in the context that releases the buffer.
     bool write(const uint8_t *buffer, size_t size, void(*callback)(void));
     bool done(void);
 
@@ -184,6 +192,7 @@ public:
 protected:
     struct  _stm32l4_usbd_cdc_t _usbd_cdc;
     bool _blocking;
+    volatile uint8_t _tx_session;
     uint8_t _rx_data[CDC_RX_BUFFER_SIZE];
     uint8_t _tx_data[CDC_TX_BUFFER_SIZE];
     volatile uint16_t _tx_write;
@@ -194,11 +203,16 @@ protected:
     const uint8_t *_tx_data2;
     volatile uint32_t _tx_size2;
 
-    volatile uint32_t _tx_timeout;
+    volatile uint8_t _tx_timeout;
+    bool _tx_zlp = false;
 
     void (*_completionCallback)(void);
     void (*_receiveCallback)(void);
 
+    bool startTransmit();
+    using Completion = void (*)(void);
+    Completion clearTransmit();
+    static void releaseBuffer(Completion callback);
     static void _event_callback(void *context, uint32_t events);
     void EventCallback(uint32_t events);
 };
@@ -273,7 +287,7 @@ extern MouseClass Mouse;
 #define KEY_F6			0xC7
 #define KEY_F7			0xC8
 #define KEY_F8			0xC9
-#define KEY_F9			xCA
+#define KEY_F9			0xCA
 #define KEY_F10			0xCB
 #define KEY_F11			0xCC
 #define KEY_F12			0xCD
