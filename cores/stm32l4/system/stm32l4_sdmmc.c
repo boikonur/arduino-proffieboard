@@ -138,7 +138,6 @@ static stm32l4_sdmmc_t stm32l4_sdmmc;
 
 #define STM32L4_SDMMC_CONTROL_STOP     0x00000001
 #define STM32L4_SDMMC_CONTROL_PREFETCH 0x00000002
-#define STM32L4_SDMMC_CONTROL_CONTINUE 0x00000004
 
 #define STM32L4_SDMMC_RX_ERRORS (SDMMC_STA_DCRCFAIL | SDMMC_STA_DTIMEOUT | SDMMC_STA_RXOVERR)
 #define STM32L4_SDMMC_TX_ERRORS (SDMMC_STA_DCRCFAIL | SDMMC_STA_DTIMEOUT | SDMMC_STA_TXUNDERR)
@@ -714,127 +713,132 @@ static int stm32l4_sdmmc_command(stm32l4_sdmmc_t *sdmmc, uint8_t index, const ui
     return status;
 }
 
-static int stm32l4_sdmmc_receive(stm32l4_sdmmc_t *sdmmc, uint8_t index, const uint32_t argument, uint8_t *data, uint32_t count, uint32_t *p_count, uint32_t control)
+/* New and continuing reads share the same recovery and retry offset. */
+static int stm32l4_sdmmc_receive_error(stm32l4_sdmmc_t *sdmmc, uint32_t sdmmc_sta, uint32_t offset, uint32_t blksz, uint32_t *p_count)
 {
-    int status = F_NO_ERROR;
-    uint32_t sdmmc_dctrl, sdmmc_sta, response, blksz, offset;
+    uint32_t response;
+    int status;
 
-    STM32L4_SDMMC_STATISTICS_COUNT(sdcard_receive);
+    SDMMC1->DCTRL = 0;
+    SDMMC1->ICR = STM32L4_SDMMC_CLEAR_DATA;
 
-    if (control & STM32L4_SDMMC_CONTROL_CONTINUE)
+    if (sdmmc_sta & SDMMC_STA_DCRCFAIL)
     {
-	blksz = 512;
+	STM32L4_SDMMC_STATISTICS_COUNT(sdcard_receive_crcfail);
     }
-    else
+    if (sdmmc_sta & SDMMC_STA_DTIMEOUT)
     {
-	if (count >= 512)
-	{
-	    blksz = 512;
-	    
-	    sdmmc_dctrl = SDMMC_DCTRL_DBLOCKSIZE_512B | SDMMC_DCTRL_DTDIR;
-	}
-	else
-	{
-	    blksz = count;
-	    
-	    if (count == 64)
-	    {
-		sdmmc_dctrl = SDMMC_DCTRL_DBLOCKSIZE_64B | SDMMC_DCTRL_DTDIR;
-	    }
-	    else if (count == 8)
-	    {
-		sdmmc_dctrl = SDMMC_DCTRL_DBLOCKSIZE_8B | SDMMC_DCTRL_DTDIR;
-	    }
-	    else
-	    {
-		sdmmc_dctrl = SDMMC_DCTRL_DBLOCKSIZE_4B | SDMMC_DCTRL_DTDIR;
-	    }
-	}
-	
-	SDMMC1->DTIMER = sdmmc->read_timeout; 
-	SDMMC1->DLEN = ((control & STM32L4_SDMMC_CONTROL_PREFETCH) ? 0x00ffffff : count);
-	SDMMC1->DCTRL = sdmmc_dctrl | SDMMC_DCTRL_DTEN;
-
-	status = stm32l4_sdmmc_command(sdmmc, index, argument, SD_WAIT_RESPONSE_SHORT);
+	STM32L4_SDMMC_STATISTICS_COUNT(sdcard_receive_timeout);
     }
+
+    /* A full buffer can still lack a valid final block. Retry from
+     * the last whole block on every receive fault, even a timeout.
+     */
+    *p_count = (offset >= blksz) ? ((offset & ~(blksz - 1)) - blksz) : 0;
+
+    status = stm32l4_sdmmc_command(sdmmc, SD_CMD_STOP_TRANSMISSION, 0, SD_WAIT_RESPONSE_SHORT);
 
     if (status == F_NO_ERROR)
     {
-	sdmmc_sta = stm32l4_sdmmc_read_fifo(sdmmc, data, count, &offset);
+	response = SDMMC1->RESP1;
 
-	if (sdmmc_sta & STM32L4_SDMMC_RX_ERRORS)
+	status = stm32l4_sdmmc_command(sdmmc, SD_CMD_SEND_STATUS, sdmmc->RCA, SD_WAIT_RESPONSE_SHORT);
+
+	if (status == F_NO_ERROR)
 	{
-	    SDMMC1->DCTRL = 0;
-	    SDMMC1->ICR = STM32L4_SDMMC_CLEAR_DATA;
+	    response |= SDMMC1->RESP1;
 
-	    if (sdmmc_sta & SDMMC_STA_DCRCFAIL)
+	    if (response & SD_R1_CURRENT_ERROR_MASK)
 	    {
-		STM32L4_SDMMC_STATISTICS_COUNT(sdcard_receive_crcfail);
-	    }
-	    if (sdmmc_sta & SDMMC_STA_DTIMEOUT)
-	    {
-		STM32L4_SDMMC_STATISTICS_COUNT(sdcard_receive_timeout);
-	    }
-
-	    /* A full buffer can still lack a valid final block. Retry from
-	     * the last whole block on every receive fault, even a timeout.
-	     */
-	    *p_count = (offset >= blksz) ? ((offset & ~(blksz - 1)) - blksz) : 0;
-
-	    status = stm32l4_sdmmc_command(sdmmc, SD_CMD_STOP_TRANSMISSION, 0, SD_WAIT_RESPONSE_SHORT);
-
-	    if (status == F_NO_ERROR)
-	    {
-	        response = SDMMC1->RESP1;
-
-		status = stm32l4_sdmmc_command(sdmmc, SD_CMD_SEND_STATUS, sdmmc->RCA, SD_WAIT_RESPONSE_SHORT);
-		    
-		if (status == F_NO_ERROR)
+		if (response & (SD_R1_WP_VIOLATION | SD_R1_WP_ERASE_SKIP))
 		{
-		    response |= SDMMC1->RESP1;
-			
-		    if (response & SD_R1_CURRENT_ERROR_MASK)
-		    {
-			if (response & (SD_R1_WP_VIOLATION | SD_R1_WP_ERASE_SKIP))
-			{
-			    status = F_ERR_WRITEPROTECT;
-			}
-			else if (response & SD_R1_CARD_ECC_FAILED)
-			{
-			    status = F_ERR_INVALIDSECTOR;
-			}
-			else
-			{
-			    status = F_ERR_ONDRIVE;
-			}
-		    }
+		    status = F_ERR_WRITEPROTECT;
+		}
+		else if (response & SD_R1_CARD_ECC_FAILED)
+		{
+		    status = F_ERR_INVALIDSECTOR;
+		}
+		else
+		{
+		    status = F_ERR_ONDRIVE;
 		}
 	    }
-
-	    if (status != F_NO_ERROR)
-	    {
-		STM32L4_SDMMC_STATISTICS_COUNT(sdcard_receive_fail);
-	    }
-	}
-	else
-	{
-	    if (!(control & (STM32L4_SDMMC_CONTROL_PREFETCH | STM32L4_SDMMC_CONTROL_CONTINUE)))
-	    {
-		SDMMC1->DCTRL = 0;
-		SDMMC1->ICR = STM32L4_SDMMC_CLEAR_DATA;
-	    }
-
-	    *p_count = count;
 	}
     }
-    else
+
+    if (status != F_NO_ERROR)
+    {
+	STM32L4_SDMMC_STATISTICS_COUNT(sdcard_receive_fail);
+    }
+
+    return status;
+}
+
+/* Once CMD18 has started, subsequent reads only need the data path. */
+static inline __attribute__((always_inline)) int stm32l4_sdmmc_receive_data(stm32l4_sdmmc_t *sdmmc, uint8_t *data, uint32_t count, uint32_t *p_count, uint32_t blksz, bool prefetch)
+{
+    uint32_t offset;
+    uint32_t sdmmc_sta = stm32l4_sdmmc_read_fifo(sdmmc, data, count, &offset);
+
+    if (sdmmc_sta & STM32L4_SDMMC_RX_ERRORS)
+    {
+	return stm32l4_sdmmc_receive_error(sdmmc, sdmmc_sta, offset, blksz, p_count);
+    }
+
+    if (!prefetch)
     {
 	SDMMC1->DCTRL = 0;
 	SDMMC1->ICR = STM32L4_SDMMC_CLEAR_DATA;
-
-	*p_count = 0;
     }
-    
+
+    *p_count = count;
+    return F_NO_ERROR;
+}
+
+static int stm32l4_sdmmc_receive(stm32l4_sdmmc_t *sdmmc, uint8_t index, const uint32_t argument, uint8_t *data, uint32_t count, uint32_t *p_count, uint32_t control)
+{
+    int status;
+    uint32_t sdmmc_dctrl, blksz;
+
+    STM32L4_SDMMC_STATISTICS_COUNT(sdcard_receive);
+
+    if (count >= 512)
+    {
+	blksz = 512;
+	sdmmc_dctrl = SDMMC_DCTRL_DBLOCKSIZE_512B | SDMMC_DCTRL_DTDIR;
+    }
+    else
+    {
+	blksz = count;
+
+	if (count == 64)
+	{
+	    sdmmc_dctrl = SDMMC_DCTRL_DBLOCKSIZE_64B | SDMMC_DCTRL_DTDIR;
+	}
+	else if (count == 8)
+	{
+	    sdmmc_dctrl = SDMMC_DCTRL_DBLOCKSIZE_8B | SDMMC_DCTRL_DTDIR;
+	}
+	else
+	{
+	    sdmmc_dctrl = SDMMC_DCTRL_DBLOCKSIZE_4B | SDMMC_DCTRL_DTDIR;
+	}
+    }
+
+    SDMMC1->DTIMER = sdmmc->read_timeout;
+    SDMMC1->DLEN = ((control & STM32L4_SDMMC_CONTROL_PREFETCH) ? 0x00ffffff : count);
+    SDMMC1->DCTRL = sdmmc_dctrl | SDMMC_DCTRL_DTEN;
+
+    status = stm32l4_sdmmc_command(sdmmc, index, argument, SD_WAIT_RESPONSE_SHORT);
+
+    if (status == F_NO_ERROR)
+    {
+	return stm32l4_sdmmc_receive_data(sdmmc, data, count, p_count, blksz, (control & STM32L4_SDMMC_CONTROL_PREFETCH) != 0);
+    }
+
+    SDMMC1->DCTRL = 0;
+    SDMMC1->ICR = STM32L4_SDMMC_CLEAR_DATA;
+    *p_count = 0;
     return status;
 }
 
@@ -1857,7 +1861,8 @@ static int stm32l4_sdmmc_read(void *context, uint32_t address, uint8_t *data, ui
 		    }
 		    else
 		    {
-			status = stm32l4_sdmmc_receive(sdmmc, SD_CMD_READ_MULTIPLE_BLOCK, (address << sdmmc->shift), data, DOSFS_BLK_SIZE * length, &count, STM32L4_SDMMC_CONTROL_CONTINUE);
+			STM32L4_SDMMC_STATISTICS_COUNT(sdcard_receive);
+			status = stm32l4_sdmmc_receive_data(sdmmc, data, DOSFS_BLK_SIZE * length, &count, DOSFS_BLK_SIZE, true);
 		    }
 		}
 		else
