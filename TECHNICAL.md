@@ -204,7 +204,7 @@ fault injection on simulated media and the physical throughput procedure.
 
 ### Serving WAV data while storage is busy
 
-The [ProffieOS integration](https://github.com/boikonur/ProffieOS/blob/bcde175a0369bcf9f3f7dcce697758de347b24e0/SD_AUDIO.md)
+The [ProffieOS integration](https://github.com/boikonur/ProffieOS/blob/4de65715ca15fb2f54b5b3bedb2a04221badd556/SD_AUDIO.md)
 uses this core's `DOSFS_BUFFERED_READER_PREFETCH` capability. A foreground
 owner calls `prefetch()` before writing. Each call transfers at most 2 KiB
 and can do nothing if there is insufficient free space or no more data.
@@ -217,6 +217,22 @@ The paired V3 application reserves a 24 KiB pool divided among up to
 seven WAV players. Its 512-sample output rings stay in place. Earlier
 cores and explicit fixed-slot settings retain separate fallback paths.
 The board package alone does not allocate the pool.
+
+The optional mixed write reserve borrows 16 KiB of this pool for stable
+mono output. The DMA callback mixes at most two blocks and emits one in
+order. A foreground writer waits outside the lock until at least 174
+blocks are ready, then calls `AudioWriteReserve::TryLock()`. A successful
+claim skips the usual per-voice prefetch. Call `f_wait_write` even after
+a short write, check both results and release with `LOCK_SD(false)`.
+Time out and defer if the reserve cannot fill. End the transfer on all
+paths and let the queue drain. Effects can be delayed by up to about
+185 ms, so ordinary reactive playback keeps its original path.
+
+`DOSFS_BUFFERED_READER_IS_OPEN` exposes the reader's existing handle
+state via `isOpen()`. A changed external slice can encode a pending
+seek using the otherwise impossible unaligned origin `UINT32_MAX`.
+The empty window cannot be indexed until the seek succeeds. This saves
+space for each reader without changing valid file offsets.
 
 `DOSFS_BUFFERED_READER_EXTERNAL` provides `DOSFSExternalReader`. Supply
 word-aligned, non-overlapping storage with `bind(data, bytes)` before
