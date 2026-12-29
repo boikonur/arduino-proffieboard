@@ -1,8 +1,9 @@
-menu.usb=USB Type
-menu.dosfs=DOSFS
+menu.usb=USB Functions
+menu.dosfs=SD Card Interface
 menu.speed=CPU Speed
-menu.opt=Optimize
-menu.pclk=Peripheral Clock
+menu.opt=Compiler Optimization
+menu.pclk=Peripheral Bus Speed
+menu.proffiedfu=Uploader
 
 # Proffieboard V1
 # ---------------------------------------
@@ -54,7 +55,7 @@ Proffieboard-L433CC.menu.usb.cdc_msc_webusb.build.usb_type=USB_TYPE_CDC_MSC_WEBU
 Proffieboard-L433CC.menu.usb.none=No USB
 Proffieboard-L433CC.menu.usb.none.build.usb_type=USB_TYPE_NONE
 
-Proffieboard-L433CC.menu.dosfs.sdspi=SDCARD (SPI)
+Proffieboard-L433CC.menu.dosfs.sdspi=SPI
 Proffieboard-L433CC.menu.dosfs.sdspi.build.dosfs_sdcard=1
 Proffieboard-L433CC.menu.dosfs.sdspi.build.dosfs_sflash=0
 Proffieboard-L433CC.menu.dosfs.none=None
@@ -84,9 +85,9 @@ Proffieboard-L433CC.menu.speed.2.build.f_cpu=2000000L
 Proffieboard-L433CC.menu.speed.1=1 MHz (No USB)
 Proffieboard-L433CC.menu.speed.1.build.f_cpu=1000000L
 
-Proffieboard-L433CC.menu.pclk.2=half
+Proffieboard-L433CC.menu.pclk.2=Half CPU Speed
 Proffieboard-L433CC.menu.pclk.2.build.f_pclk=2
-Proffieboard-L433CC.menu.pclk.1=full
+Proffieboard-L433CC.menu.pclk.1=Full CPU Speed
 Proffieboard-L433CC.menu.pclk.1.build.f_pclk=1
 
 Proffieboard-L433CC.menu.opt.os=Smallest Code
@@ -155,7 +156,7 @@ ProffieboardV2-L433CC.menu.usb.cdc_msc_webusb.build.usb_type=USB_TYPE_CDC_MSC_WE
 ProffieboardV2-L433CC.menu.usb.none=No USB
 ProffieboardV2-L433CC.menu.usb.none.build.usb_type=USB_TYPE_NONE
 
-ProffieboardV2-L433CC.menu.dosfs.sdspi=SDCARD (SPI)
+ProffieboardV2-L433CC.menu.dosfs.sdspi=SPI
 ProffieboardV2-L433CC.menu.dosfs.sdspi.build.dosfs_sdcard=1
 ProffieboardV2-L433CC.menu.dosfs.sdspi.build.dosfs_sflash=0
 ProffieboardV2-L433CC.menu.dosfs.none=None
@@ -185,9 +186,9 @@ ProffieboardV2-L433CC.menu.speed.2.build.f_cpu=2000000L
 ProffieboardV2-L433CC.menu.speed.1=1 MHz (No USB)
 ProffieboardV2-L433CC.menu.speed.1.build.f_cpu=1000000L
 
-ProffieboardV2-L433CC.menu.pclk.2=half
+ProffieboardV2-L433CC.menu.pclk.2=Half CPU Speed
 ProffieboardV2-L433CC.menu.pclk.2.build.f_pclk=2
-ProffieboardV2-L433CC.menu.pclk.1=full
+ProffieboardV2-L433CC.menu.pclk.1=Full CPU Speed
 ProffieboardV2-L433CC.menu.pclk.1.build.f_pclk=1
 
 ProffieboardV2-L433CC.menu.opt.os=Smallest Code
@@ -236,6 +237,13 @@ ProffieboardV3-L452RE.build.variant=STM32L452RE-ProffieboardV3
 ProffieboardV3-L452RE.build.variant_system_libs="-L{runtime.platform.path}/system/STM32L4xx/Lib" "-L{runtime.platform.path}/system/CMSIS/Lib" -lstm32l452 -larm_cortexM4lf_math
 ProffieboardV3-L452RE.build.variant_system_include="-I{runtime.platform.path}/system/CMSIS/Include" "-I{runtime.platform.path}/system/CMSIS/Device/ST/STM32L4xx/Include" "-I{runtime.platform.path}/system/STM32L4xx/Include" 
 
+ProffieboardV3-L452RE.menu.proffiedfu.fast=Proffie Fast
+ProffieboardV3-L452RE.menu.proffiedfu.fast.proffie.mode=fast
+ProffieboardV3-L452RE.menu.proffiedfu.normal=Proffie Default
+ProffieboardV3-L452RE.menu.proffiedfu.normal.proffie.mode=normal
+ProffieboardV3-L452RE.menu.proffiedfu.original=Original dfu-util 0.9
+ProffieboardV3-L452RE.menu.proffiedfu.original.proffie.mode=original
+
 ProffieboardV3-L452RE.menu.usb.cdc=Serial
 ProffieboardV3-L452RE.menu.usb.cdc.build.usb_type=USB_TYPE_CDC
 ProffieboardV3-L452RE.menu.usb.cdc_msc=Serial + Mass Storage
@@ -255,17 +263,17 @@ ProffieboardV3-L452RE.menu.usb.cdc_msc_webusb.build.usb_type=USB_TYPE_CDC_MSC_WE
 ProffieboardV3-L452RE.menu.usb.none=No USB
 ProffieboardV3-L452RE.menu.usb.none.build.usb_type=USB_TYPE_NONE
 
-ProffieboardV3-L452RE.menu.dosfs.sdmmc1=SDCARD (SDIO High Speed)
+ProffieboardV3-L452RE.menu.dosfs.sdmmc1=SDIO High Speed
 ProffieboardV3-L452RE.menu.dosfs.sdmmc1.build.dosfs_sdcard=3
 ProffieboardV3-L452RE.menu.dosfs.sdmmc1.build.dosfs_sflash=0
-ProffieboardV3-L452RE.menu.dosfs.sdmmc=SDCARD (SDIO Default Speed)
+ProffieboardV3-L452RE.menu.dosfs.sdmmc=SDIO Default Speed
 ProffieboardV3-L452RE.menu.dosfs.sdmmc.build.dosfs_sdcard=2
 ProffieboardV3-L452RE.menu.dosfs.sdmmc.build.dosfs_sflash=0
 ProffieboardV3-L452RE.menu.dosfs.none=None
 ProffieboardV3-L452RE.menu.dosfs.none.build.dosfs_sdcard=0
 ProffieboardV3-L452RE.menu.dosfs.none.build.dosfs_sflash=0
 # Preserve saved sdspi selections. The V3 socket is wired to SDMMC.
-ProffieboardV3-L452RE.menu.dosfs.sdspi=SDCARD (SDIO Default Speed, legacy sdspi)
+ProffieboardV3-L452RE.menu.dosfs.sdspi=SDIO Default Speed (Legacy sdspi)
 ProffieboardV3-L452RE.menu.dosfs.sdspi.build.dosfs_sdcard=2
 ProffieboardV3-L452RE.menu.dosfs.sdspi.build.dosfs_sflash=0
 
@@ -292,9 +300,9 @@ ProffieboardV3-L452RE.menu.speed.2.build.f_cpu=2000000L
 ProffieboardV3-L452RE.menu.speed.1=1 MHz (No USB)
 ProffieboardV3-L452RE.menu.speed.1.build.f_cpu=1000000L
 
-ProffieboardV3-L452RE.menu.pclk.2=half
+ProffieboardV3-L452RE.menu.pclk.2=Half CPU Speed
 ProffieboardV3-L452RE.menu.pclk.2.build.f_pclk=2
-ProffieboardV3-L452RE.menu.pclk.1=full
+ProffieboardV3-L452RE.menu.pclk.1=Full CPU Speed
 ProffieboardV3-L452RE.menu.pclk.1.build.f_pclk=1
 
 ProffieboardV3-L452RE.menu.opt.os=Smallest Code
