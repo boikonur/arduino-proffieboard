@@ -52,6 +52,7 @@ typedef struct _stm32l4_usbd_cdc_info_t {
     volatile uint8_t               lineState;
 } stm32l4_usbd_cdc_info_t;
 
+#define USBD_CDC_EVENT_RESET             0x10000000
 #define USBD_CDC_EVENT_SOF               0x20000000
 #define USBD_CDC_EVENT_RECEIVE           0x40000000
 #define USBD_CDC_EVENT_TRANSMIT          0x80000000
@@ -90,6 +91,7 @@ extern unsigned int stm32l4_usbd_cdc_receive(stm32l4_usbd_cdc_t *usbd_cdc, uint8
 extern unsigned int stm32l4_usbd_cdc_count(stm32l4_usbd_cdc_t *usbd_cdc);
 extern int stm32l4_usbd_cdc_peek(stm32l4_usbd_cdc_t *usbd_cdc);
 extern bool stm32l4_usbd_cdc_transmit(stm32l4_usbd_cdc_t *usbd_cdc, const uint8_t *tx_data, uint32_t tx_count);
+extern bool stm32l4_usbd_cdc_can_flush(stm32l4_usbd_cdc_t *usbd_cdc);
 extern bool stm32l4_usbd_cdc_done(stm32l4_usbd_cdc_t *usbd_cdc);
 extern void stm32l4_usbd_cdc_poll(stm32l4_usbd_cdc_t *usbd_cdc);
 extern volatile stm32l4_usbd_cdc_info_t* stm32l4_usbd_cdc_info(stm32l4_usbd_cdc_t *usbd_cdc);

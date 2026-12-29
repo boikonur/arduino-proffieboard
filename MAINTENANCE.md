@@ -33,7 +33,7 @@ ST distinguishes a CRC-checked block from FIFO level and byte count. This matter
 
 The link recipe follows [GNU ld archive group semantics](https://sourceware.org/binutils/docs/ld/Options.html). The descriptor uses the [WebUSB URL scheme field](https://wicg.github.io/webusb/#url-descriptor) once.
 
-## Verification record
+## Initial verification record
 
 The local Windows matrix used Arduino CLI 1.2.0, xPack ARM GCC 15.2.1-1.1 and ProffieOS 8.10. The measured ProffieOS builds used [429a996](https://github.com/boikonur/arduino-proffieboard/tree/429a996). Later example, launcher and documentation changes do not enter those builds. Compare against the same sample at a514577.
 
@@ -51,14 +51,29 @@ The local Windows matrix used Arduino CLI 1.2.0, xPack ARM GCC 15.2.1-1.1 and Pr
 * All 15 library examples compiled for all three defaults in separate directories. The linked SimpleTone loop produced 440 cycles per 8,000 stereo frames with a simulated I²S sink. See PKG-04 for the example review.
 * The 54 extra launcher observations for HOST-01 used temporary copies and simulated listings. They include both mismatch directions, missing alternate or geometry, a shifted base, two targets, IAP, length and reset-vector limits. No board was connected for these checks.
 
+## USB and Wire follow-up
+
+The [Wire change](https://github.com/boikonur/arduino-proffieboard/commit/63f77ea) and [USB change](https://github.com/boikonur/arduino-proffieboard/commit/45e276b) include both packaged MCU archives. Seven of the 54 members in each archive changed. Revert the corresponding sources and packaged objects together if a regression occurs.
+
+| Case | Reproduced at 1291763 | Corrected behavior and evidence |
+| --- | --- | --- |
+| IO-12 | Suspend signaled completion while the controller still needed data. A queued write could remain stuck, and unread input or small unsent writes could survive a reset. | The ring stages asynchronous chunks. Suspend retains ownership, reset clears old input and output, and a failed queued transfer releases its buffer once. Across both interfaces and all three boards the lifecycle suite improved from 168 to 612 passes in 612 scenarios. |
+| IO-13 | Duplicate suspend overwrote the prior state. Late wake could restore a stale configuration. The no-frame timer disconnected a configured sleeping host. Data completions at wake could disappear. A host closing DTR could strand flush. | Restore only from suspend, distinguish VBUS loss from sleeping, keep the first packet and stop waiting after DTR loss. The four consumer images passed 23 state observations each. Another 42 host-control checks passed across CDC and WebUSB. |
+| IO-14 | Odd lengths touched a byte beyond the application buffer. | Copy the final byte individually while retaining halfword packet-memory access. All 780 checks passed, up from 396. |
+| IO-15 | At 32 bytes the refill cleared the count. Byte 33 overwrote the start. | Keep the first 32 bytes, report overflow during onReceive and drain the rest. All 510 scenarios passed through polling and again via interrupt entry. This includes 306 Wire cases and 204 lower-level refill controls. |
+
+These observations used linked ARM images with simulated registers, endpoint responses or timer boundaries. The [manual procedures](tests/CASES.md) document the additional experiments outside CI. Timing on a powered board, bus suspend from a real host, cable removal and physical peripheral traffic still need HW-02 and HW-05.
+
+The suspend ordering follows [ST RM0394, USB suspend and resume](https://www.st.com/resource/en/reference_manual/rm0394-stm32l41xxx42xxx43xxx44xxx45xxx46xxx-advanced-armbased-32bit-mcus-stmicroelectronics.pdf#page=1555). ST also describes the [resume state guard](https://github.com/STMicroelectronics/stm32-mw-usb-device/blob/master/Release_Notes.html).
+
 ## Next work in order
 
 | Priority and owner | Next change or investigation | Acceptance and rollback |
 | --- | --- | --- |
 | P0 · host tools | Check the native bundled tool's actual listing on every host and MCU family. The launchers reject unknown layouts and older V3 stubs using the L433 stack. Rebuild the full image with this fork. | Run HOST-01 against recorded listings before HW-02. Stop on unknown geometry or unclear identity. Independently identify V1 and V2. A matching layout cannot detect a same-size substitute or a device swap after the scan. |
-| P0 · USB | Resolve the outstanding lifecycle of an asynchronous write queued behind a ring-buffer transfer at suspend or reset. A queued pointer may remain pending after resume. Specify whether the callback indicates buffer release or successful transmission. | Model suspend before and after each completion, late interrupts, reconnect and end. Require one terminal outcome per accepted buffer and no reuse before release. Verify on a host that stops reading. Revert CDC and its archive members together on regressions. |
+| P0 · USB bench | Verify suspend on an enumerated host, then physical removal during queued transfers. Compare throughput, interrupt latency and callbacks on both MCU families. | Run HW-02 and IO-12 through IO-14. Require recovery without a power cycle, no cross-session bytes and one release for every accepted buffer. Check audio timing under sustained writes. |
 | P0 · storage and bench | Characterize SD timings with real cards and both bus speeds. The new 1,024-poll limit applies only after the final FIFO burst. Earlier waits still depend on controller timeout flags. | Run HW-04 with measured clocks, latency and independent hashes. Model missing flags before changing additional waits. Revert the affected driver and both archives together on a throughput or correctness regression. |
-| P1 · peripherals | Exercise Wire peripheral receive at 31, 32 and 33 bytes with STOP and repeated START. A refill at the exact buffer limit resets the driver count before the receive callback. Review unused timer ownership and SAI shutdown if external clocks stop. | Agree on an overflow policy. Require the exact 32-byte message once, ordered data within bounds, and a clean subsequent transfer. Repeat IO-05 to IO-08 and HW-05. |
+| P1 · peripherals | Confirm the Wire boundary with a second controller and bus capture. Review unused timer ownership and SAI shutdown if external clocks stop. | Run IO-15 and HW-05. Check overflow status in the callback and ensure a clean next message. |
 | P1 · packaging | Compare the two hosted reports. Rebuild a release archive in a clean environment, reconcile the source version and package index, and verify checksum, installed tools and board discovery. Check the 32-bit Linux helper and Intel macOS binaries on supported hosts. | Run PKG-01 through PKG-03 on the distribution itself. A source build cannot certify the release archive. Keep the previous package available until the candidate passes. |
 
 Use focused topic branches off the current development tip. Review upstream changes against the supported board list before integrating them. Keep source and affected library members in the same commit, record evidence, then fast-forward the development branch. Keep release tags, the default branch and the board index separate from that process.

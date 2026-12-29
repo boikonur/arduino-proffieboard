@@ -763,13 +763,6 @@ void HAL_PCD_IRQHandler(PCD_HandleTypeDef *hpcd)
 {
   uint32_t wInterrupt_Mask = 0;
   
-  if (__HAL_PCD_GET_FLAG (hpcd, USB_ISTR_CTR))
-  {
-    /* servicing of the endpoint correct transfer interrupt */
-    /* clear of the CTR flag into the sub */
-    PCD_EP_ISR_Handler(hpcd);
-  }
-
   if (__HAL_PCD_GET_FLAG (hpcd, USB_ISTR_RESET))
   {
     __HAL_PCD_CLEAR_FLAG(hpcd, USB_ISTR_RESET);
@@ -821,16 +814,22 @@ void HAL_PCD_IRQHandler(PCD_HandleTypeDef *hpcd)
     
     HAL_PCD_ResumeCallback(hpcd);
     
-    __HAL_PCD_CLEAR_FLAG(hpcd, USB_ISTR_WKUP);     
+    /* A pending SUSP from before this wake must not put us back to sleep. */
+    __HAL_PCD_CLEAR_FLAG(hpcd, USB_ISTR_WKUP | USB_ISTR_SUSP);
+  }
+
+  /* Restore the USB class state before dispatching the first transfer
+   * after wakeup. The same interrupt may contain WKUP and CTR. */
+  if (__HAL_PCD_GET_FLAG (hpcd, USB_ISTR_CTR))
+  {
+    PCD_EP_ISR_Handler(hpcd);
   }
 
   if (__HAL_PCD_GET_FLAG (hpcd, USB_ISTR_SUSP))
-  {    
-    /* clear of the ISTR bit must be done after setting of CNTR_FSUSP */
-    __HAL_PCD_CLEAR_FLAG(hpcd, USB_ISTR_SUSP);  
-    
-    /* Force low-power mode in the macrocell */
+  {
+    /* RM0394 requires FSUSP before clearing SUSP. */
     hpcd->Instance->CNTR |= USB_CNTR_FSUSP;
+    __HAL_PCD_CLEAR_FLAG(hpcd, USB_ISTR_SUSP);
     hpcd->Instance->CNTR |= USB_CNTR_LPMODE;
 
     if (__HAL_PCD_GET_FLAG (hpcd, USB_ISTR_WKUP) == 0)

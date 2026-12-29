@@ -209,6 +209,8 @@ static uint32_t stm32l4_i2c_slave_address_match(stm32l4_i2c_t *i2c)
     events = 0;
 
     i2c->xf_address = (I2C->ISR >> 17) & 0x7f;
+    i2c->xf_count = 0;
+    i2c->xf_status = 0;
 
     events |= I2C_EVENT_ADDRESS_MATCH;
     
@@ -225,6 +227,7 @@ static uint32_t stm32l4_i2c_slave_address_match(stm32l4_i2c_t *i2c)
 	I2C->CR1 |= (I2C_CR1_RXIE | I2C_CR1_STOPIE);
 	
 	i2c->state = I2C_STATE_SLAVE_RECEIVE;
+	i2c->rx_count = 0;
 	
 	events |= I2C_EVENT_RECEIVE_REQUEST;
     }
@@ -275,13 +278,21 @@ static void stm32l4_i2c_event_interrupt(stm32l4_i2c_t *i2c)
     case I2C_STATE_SLAVE_RECEIVE:
 	if (i2c_isr & I2C_ISR_RXNE)
 	{
-	    *(i2c->rx_data)++ = I2C->RXDR;
-	    
-	    i2c->xf_count++;
-	    
-	    if (i2c->xf_count == i2c->rx_count)
+	    if (i2c->xf_count < i2c->rx_count)
 	    {
-		(*i2c->callback)(i2c->context, I2C_EVENT_RECEIVE_REQUEST);
+		*(i2c->rx_data)++ = I2C->RXDR;
+		i2c->xf_count++;
+
+		if ((i2c->xf_count == i2c->rx_count) && (i2c->events & I2C_EVENT_RECEIVE_REQUEST))
+		{
+		    (*i2c->callback)(i2c->context, I2C_EVENT_RECEIVE_REQUEST);
+		}
+	    }
+	    else
+	    {
+		/* No refill supplied. Drain RXDR without advancing past the buffer. */
+		(void)I2C->RXDR;
+		i2c->xf_status |= I2C_STATUS_OVERRUN;
 	    }
 	}
 	else
