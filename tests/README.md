@@ -1,6 +1,8 @@
 # Proffieboard regression suite
 
-Use Python 3.11, Arduino CLI 1.2.0 with its built-in tools, and xPack Arm GCC 15.2.1-1.1. The checked-in platform libraries contain GCC 15 LTO bytecode. The [Windows workflow](../.github/workflows/proffieboard.yml) pins the compiler download and ProffieOS revision.
+Start with the [strategy](STRATEGY.md) and [test cases](CASES.md). This guide covers the automated subset.
+
+Use Python 3.11, Arduino CLI 1.2.0 with its built-in tools, and xPack Arm GCC 15.2.1-1.1. The checked-in platform libraries contain GCC 15 LTO bytecode. The [workflow](../.github/workflows/proffieboard.yml) pins the compiler downloads and ProffieOS revision. Windows exercises the packaged libraries. Linux x64 rebuilds from source and needs the i386 loader for the bundled dfu-suffix tool. Open the Actions job summary for completed cases and download the board reports for logs. The reports exclude firmware.
 
 ```powershell
 python -m pip install -r tests/requirements.txt

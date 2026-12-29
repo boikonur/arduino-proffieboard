@@ -50,8 +50,11 @@ make -C system/STM32L4xx/Source TOOLS=/path/to/xpack-arm-none-eabi-gcc-15.2.1-1.
 
 V1 and V2 share the STM32L433 library. V3 uses the STM32L452 library.
 
-See the [regression suite](tests/README.md) to verify the board list, compile all three variants
-and check the resulting firmware images without uploading them.
+## Testing and maintenance
+
+Use the [test strategy](tests/STRATEGY.md) to select checks and the [test cases](tests/CASES.md)
+for procedures and expected results. The [runner guide](tests/README.md) explains how to
+build and inspect images without uploading them.
 
 ## Credits
 

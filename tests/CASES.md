@@ -1,0 +1,97 @@
+# Proffieboard test cases
+
+Use the [strategy and result form](STRATEGY.md) to record each run. Each row or numbered procedure is a separate case. **CI** identifies existing checks. **Review** requires a person to perform or evaluate the experiment, even when using a simulator. **Bench** requires hardware approval and its own purpose-built firmware. Do not mix the three results.
+
+## Package and build
+
+### PKG-01 · Clean installation and board discovery · P1 · CI and review
+
+1. Start with a new sketchbook and the pinned tools in the [runner guide](README.md). Place the platform under a single vendor and architecture. List the boards in Arduino CLI and check their menu defaults in the IDE.
+2. Select V1, V2, then V3 in turn. Build Smoke without saved options. On V3 reselect the saved `sdspi` option, then build with USB and storage disabled at 8 MHz.
+3. Expect exactly the [three published IDs](../README.md), matching version and MCU macros, resolvable linker and debugger scripts, SPI on V1/V2 and high-speed SDIO on V3. The V3 legacy choice uses standard SDIO. Save the board list, menu selections and build logs. CI checks the definitions and builds. Inspect actual IDE discovery manually.
+
+### PKG-02 · Consumer and size regression · P1 · CI and review
+
+1. Use a disposable checkout of ProffieOS 8.10 at the workflow revision. Enable only the supplied default Proffieboard configuration. Keep a second untouched copy for comparison.
+2. Build the three defaults and V3 with `dosfs=sdmmc`. Compare each successful image with its baseline. Subtract 16 from DFU file size and compare with the linker's image end minus 0x08000000. Independently compare Arduino's printed size and the allocated flash sections.
+3. Expect four successful consumer builds without unresolved symbols, LTO mismatches or undeclared memory regions. Record payload and static RAM per selection. Investigate any unexplained delta, including missing exception tables. CI checks the payload against the linker. The printed-size comparison is manual.
+
+### PKG-03 · Shipped libraries versus source · P0 · CI and review
+
+1. Keep the packaged Windows build intact. On a clean Linux checkout rebuild and install both system libraries and boot objects with the same compiler release. Run the same matrix on both.
+2. Compare board, sketch, overrides, outcome and payload sizes in the two reports. Inspect differing map symbols when sizes change. For each changed driver, list archive members and verify the shipped member contains the corrected behavior using the relevant fault case below.
+3. Expect 18 valid images and three deliberate overlap rejections per job. A clean rebuild alone cannot prove archive freshness. Save both reports and the member comparison. For a release, repeat from the actual distribution archive.
+
+## Image integrity and memory
+
+| ID and priority | Setup and action | Pass criteria and evidence |
+| --- | --- | --- |
+| IMG-01 · P0 · CI | For each valid ELF, inspect the boot object, reset and application vectors. Compare DFU and IAP excluding suffixes. Emulate normal reset and a pending DFU request with RAM unmapped. | L433 boot MSP is 0x2000C000, L452 is 0x20028000. The 1 KiB stub precedes the app at 0x08000400. IAP is exactly the app. Both CRCs and IDs match. Both handoffs use the destination stack and vector base, clear the request and avoid RAM writes. Save map and case log. |
+| IMG-02 · P0 · CI | Run Retain, BoardChecks and synthetic linker boundaries. Fill general RAM through the stack limit, then add a byte, with and without dedicated SRAM2. Repeat flash exact fit and plus one with a RAM initializer and EEPROM marker independently present or absent. | No alias overlap or zero addresses. Dedicated use limits general RAM to 48 KiB or 128 KiB. Only ordinary images can borrow the second bank. Exact fit links. Flash overrun and dedicated RAM overflow fail for the intended reason. Each LayoutCheck must report reserved EEPROM overlap. Keep the diagnostic. |
+| IMG-03 · P0 · CI | In simulated memory, invoke the compiled flash API on invalid, wrapped, misaligned, protected and last usable page ranges. Inject unlock and controller errors. Fail EEPROM initialization once, retry and inspect both ends. | Invalid operations never program or erase. Failures are reported and the controller relocks. A retry initializes usable storage. First and last bytes read back as written. Retain the failing address, control register trace and return code on any discrepancy. |
+
+## Storage fault experiments
+
+Use a linked consumer ELF and matching DFU. Locate symbols in that exact build. In a Thumb emulator, map the load segments, RAM and SDMMC registers. Stub the lock and unlock at the transport boundary, log command writes and supply matching command responses. Trace the FIFO word count, returned status and retry addresses. Verify a successful control before each fault. Stop after a fixed instruction budget and record exhaustion as a failure. Never inject these faults into a live filesystem.
+
+### SD-01 · Speed switch · P1 · CI
+
+Use the compiled CMD6 selection helper. Supply 64 bytes with nonzero current and selected function 1, then truncate the response, clear current, return function 0, and return a rejected or different function. Only a complete, powered, confirmed function 1 may select high speed. Preserve the response bytes and decision. The bench case checks the actual clock.
+
+### SD-02 · Last burst and error flags · P0 · Review
+
+1. On both V3 speeds, request one 512-byte sector at LBA 10. Run CMD17 and prefetched CMD18 independently. Feed words 1 through 128 in eight-word bursts. Signal block CRC success only after the final burst. Expect 128 ordered words, one attempt and success.
+2. Repeat with CRC failure after word 64, then during the last eight words, then a timeout immediately after the final word. Repeat with RX overrun alone and with FIFO-ready asserted. Keep the fault active on every retry.
+3. Expect no success for a failed sector. With the default retry setting, five failed attempts end in a read error. A transient fault followed by a clean sector must return only the clean data. Verify stop, flag clearing and restart at the correct sector. On a multi-block request, confirm no unverified trailing block is credited.
+
+### SD-03 · Partial multi-block writes · P0 · Review
+
+Request two blocks at LBA 10 from a marked 1024-byte buffer. Force the multi-block write into recovery. Supply the following big-endian ACMD22 replies using both SPI and SDIO. Stop at the next transmit entry and inspect the pointer and count before dereferencing.
+
+| Card report | Expected next action |
+| --- | --- |
+| 0 | Retry the same 1024 bytes with a finite retry allowance. |
+| 1 | Advance to LBA 11 and byte 512, send 512 bytes. |
+| 2 | Finish successfully without another transmit. |
+| 3, 0xFFFFFFFF, or a reply shorter than four bytes | Report a write error. Do not issue another transmit. |
+| Seven blocks already committed in this stream, reports 6, 7, 8, 9 and 10 | Reject 6 and 10. Treat 7, 8 and 9 like the first three rows respectively. |
+
+### SD-04 · Data underrun · P0 · Review
+
+Run an acknowledged CMD24 with 128 FIFO words and successful block completion. Then inject TX underrun at word 64 alone, with FIFO-ready, and at final completion. Keep command responses healthy. Expect success for the control. Persistent faults must exhaust the configured retries and report a write error. Check that the driver clears the fault and a new healthy write completes. Save the command and FIFO trace.
+
+## Arduino interfaces
+
+| ID and priority | Setup and procedure | Expected observation |
+| --- | --- | --- |
+| IO-01 · P0 · Review | Run CDC flush in thread and polling contexts with an empty endpoint in INIT, READY, SUSPENDED and RESET. Repeat with a busy READY endpoint. On first yield or poll, complete it, suspend it or reset it. | Empty or unavailable endpoints return without waiting for reconnection. Busy READY drains on completion. State loss exits the wait. Record yield or poll counts. A return during disconnect does not certify delivery. |
+| IO-02 · P1 · Review | Force the first asynchronous CDC submit to reject a nonempty buffer. Inspect busy, callback and queued pointer before retrying with a successful submission and completion. Repeat for WebUSB when enabled. | The rejected submission returns false, retains no buffer, emits no completion and leaves the device available. The next accepted write completes once. |
+| IO-03 · P0 · Review | Call hardware serial flush before begin, send a known packet while READY and call flush, then end twice. Exercise both priority branches. | Inactive calls return. The active transfer finishes before flush returns. Capture final byte and state. |
+| IO-04 · P1 · CI and review | Compare the first, last, invalid and unavailable pins with the [routing table](README.md#pin-evidence). Exercise digital, analog, interrupt and PWM lookup. | Valid routes use the intended peripheral. Invalid values never touch an unrelated pad. Record variant and index. Check external signals separately in HW-05. |
+| IO-05 · P1 · Review | Use two 512-byte DMA buffers with ascending sample values at 8, 16 and 32 bits. Peek twice, read one sample, take unequal chunks and compare against a fresh full read. Reject enable once for each begin overload, then retry. | Both peeks match the first sample. Reads follow input order without gaps or repeats across the buffer switch. Failed enable returns zero and permits retry. Save the first mismatch and byte offset. |
+| IO-06 · P1 · Review | Exchange 0x1234 through SPI with both the legacy setter and transaction settings. Capture bytes and per-byte bit order in both modes. Try zero bytes with marked buffers. | MSB-first sends 12 then 34 hex. LSB-first sends 34 then 12 with bits reversed on the wire. Receive reconstructs the original word on loopback. Zero length clocks no data and leaves buffers unchanged. |
+| IO-07 · P1 · Review | Address Wire as a peripheral. In onRequest write 0x5A then a two-byte buffer 0x11, 0x22. Repeat with an empty handler and no handler. Repeat the original request. | Writes accept one and two bytes. Controller sees 5A 11 22 in order. Empty requests return a defined fill byte without stale data. Subsequent requests still work. Record transmitted bytes and lengths. |
+| IO-08 · P1 · Review | Construct nine Servo objects. Read before attachment, try equal limits and an invalid pin, then use an ordinary channel. Detach an earlier slot and inspect the next scheduled width. | Default valid channel reads 1500 microseconds. The ninth is unattached, reads zero and cannot affect other slots. Bad ranges fail. Scheduling uses the attached channel's own width. Keep table and pulse trace. |
+| IO-09 · P1 · Review | Compile a CDC+HID sketch referencing F8, F9 and F10. Check the Arduino key constants, then inspect the report with a synthetic host. | All compile. F9 lies between F8 and F10 and maps to HID usage 0x42. Save compiler log and report. |
+
+## Host and hardware procedures
+
+### HOST-01 · DFU selection and status · P0 · CI and review
+
+Use only the isolated fake tool described in the [runner guide](README.md#dfu-launcher-tests). Supply a path with spaces and shell metacharacters. Save the arguments and exit status.
+
+* One matching target plus its other alternates must make one transfer at 0x08000000. Delayed detection must rescan. A missing file, two matching devices, scan failure or eleven empty scans must never transfer.
+* Simulate a transfer failure after 100% progress. Expect launcher exit 7 and Arduino CLI failure with the underlying status. Scan error 9 must remain 9. Repeat normal and programmer recipes on Windows.
+* Review separately with a missing alternate, a shifted base and contradictory geometry. Record any unsafe selection as a defect. The shared USB ID cannot establish board identity.
+
+### Bench cases · Manual only
+
+Record firmware hash, external observation and restoration for each run. Use the preconditions in the [strategy](STRATEGY.md). Stop at the first discrepancy and retain the failing setup for diagnosis.
+
+| ID and priority | Setup and steps | Pass criteria and cleanup |
+| --- | --- | --- |
+| HW-01 · P0 | Independently identify the PCB and intended image. On an approved spare, check cold boot three times, enter standby with a retained sentinel and wake using the configured source. | Each boot reaches the expected app. Wake preserves the sentinel where retention is configured. Record reset cause and restore the known-good image. |
+| HW-02 · P0 | Connect only the identified board. Confirm normal CDC enumeration, perform a 1200-baud reset, verify DFU identity and exercise approved full-image recovery. Suspend, resume, unplug and reconnect while sending numbered packets. | Correct device returns to the application, communication resumes and no wait requires a power cycle. Record packet gaps and verify full-image readback where available. Restore firmware and host settings. |
+| HW-03 · P0 | On a dedicated EEPROM fixture, validate the map first. Save the initial contents. Write distinct patterns to the first and last byte, cycle power, then cross a bank rollover. | Values persist, neighboring flash and application remain unchanged. Preserve before and after comparisons and restore the initial contents. |
+| HW-04 · P0 | Use a known-good disposable card and a second model. Hash a 16 MiB pattern. Read it ten times, then write and verify a separate copy. Repeat after USB mass-storage handoff and safe eject. Run the board-specific sample audio workload. | All hashes match. No hang or unexpected remount. Record latency, dropouts, card and measured clock. Exercise 24 MHz and confirmed 48 MHz on V3. Restore the original media image. |
+| HW-05 · P1 | With external loads disconnected, observe button, motion interrupt, I²C, available status LED and affected buses using independent capture. Check RTC progression over 60 seconds and one alarm wake. | Only intended pads change. Compare bus order and levels with IO-04 through IO-08. Record RTC elapsed time against a reference and one alarm event. Remove fixtures and restore the previous settings. |
