@@ -43,10 +43,12 @@ extern void USBD_RegisterCallbacks(void(*sof_callback)(void), void(*suspend_call
 typedef struct _stm32l4_usbd_cdc_device_t {
   struct _USBD_HandleTypeDef     *USBD;
   volatile uint8_t               rx_busy;
+  volatile uint8_t               rx_pending;
   volatile uint8_t               tx_busy;
-  volatile uint8_t               tx_flush;
+  volatile uint8_t               tx_complete;
   volatile uint8_t               control;
   volatile uint8_t               suspended;
+  volatile uint8_t               dtr_lost;
   uint32_t                       timeout;
   volatile stm32l4_usbd_cdc_info_t cdc_info;
   stm32l4_usbd_cdc_t             *instances[USBD_CDC_INSTANCE_COUNT];
@@ -70,7 +72,7 @@ static void stm32l4_usbd_cdc_sof_callback2(stm32l4_usbd_cdc_device_t* device) {
     }
   }
   
-  if (usbd_cdc && (usbd_cdc->state > USBD_CDC_STATE_INIT))
+  if (usbd_cdc && (usbd_cdc->state == USBD_CDC_STATE_READY))
   {
     if (usbd_cdc->events & USBD_CDC_EVENT_SOF)
     {
@@ -93,37 +95,15 @@ static void stm32l4_usbd_cdc_suspend_callback2(stm32l4_usbd_cdc_device_t* device
   }
   
   device->suspended = 1;
-  
-  if (device->tx_busy && !device->tx_flush)
-  {
-    device->tx_flush = 1;
-    
-    if (usbd_cdc && (usbd_cdc->events & USBD_CDC_EVENT_TRANSMIT))
-    {
-      (*usbd_cdc->callback)(usbd_cdc->context, USBD_CDC_EVENT_TRANSMIT);
-    }
-  }
+
+  /* Suspend does not close the IN endpoint. The HAL still owns its
+   * transfer buffer and may need subsequent packets after wakeup.
+   */
 }
 
 static void stm32l4_usbd_cdc_suspend_callback() {
   stm32l4_usbd_cdc_suspend_callback2(&stm32l4_usbd_cdc_device);
   stm32l4_usbd_cdc_suspend_callback2(&stm32l4_usbd_webusb_device);
-}
-
-static void stm32l4_usbd_cdc_resume_callback2(stm32l4_usbd_cdc_device_t* device) {
-  stm32l4_usbd_cdc_t *usbd_cdc = device->instances[0];
-  
-  device->suspended = 0;
-  
-  if (usbd_cdc && (usbd_cdc->state == USBD_CDC_STATE_SUSPENDED))
-  {
-    usbd_cdc->state = device->control ? USBD_CDC_STATE_READY : USBD_CDC_STATE_RESET;
-  }
-}
-
-static void stm32l4_usbd_cdc_resume_callback() {
-  stm32l4_usbd_cdc_resume_callback2(&stm32l4_usbd_cdc_device);
-  stm32l4_usbd_cdc_resume_callback2(&stm32l4_usbd_webusb_device);
 }
 
 static void stm32l4_usbd_cdc_setrxbuffer(stm32l4_usbd_cdc_device_t* device) {
@@ -139,14 +119,63 @@ static void stm32l4_usbd_cdc_setrxbuffer(stm32l4_usbd_cdc_device_t* device) {
   device->rx_busy = 1;
 }
 
+static void stm32l4_usbd_cdc_rearm(stm32l4_usbd_cdc_device_t *device) {
+  stm32l4_usbd_cdc_t *usbd_cdc = device->instances[0];
+
+  /* RESET also describes an open class before the first line-control
+   * request. Use the actual class lifetime to decide whether to rearm.
+   */
+  if (device->USBD && !device->suspended && !device->rx_busy &&
+      usbd_cdc && (usbd_cdc->state > USBD_CDC_STATE_INIT) &&
+      ((usbd_cdc->rx_wrap - usbd_cdc->rx_count) >= USBD_CDC_DATA_MAX_PACKET_SIZE))
+  {
+    stm32l4_usbd_cdc_setrxbuffer(device);
+  }
+}
+
+static void stm32l4_usbd_cdc_tx_done2(stm32l4_usbd_cdc_device_t* device);
+
+static void stm32l4_usbd_cdc_resume_callback2(stm32l4_usbd_cdc_device_t* device) {
+  stm32l4_usbd_cdc_t *usbd_cdc = device->instances[0];
+  
+  device->suspended = 0;
+  
+  if (usbd_cdc && (usbd_cdc->state == USBD_CDC_STATE_SUSPENDED))
+  {
+    usbd_cdc->state = device->control ? USBD_CDC_STATE_READY : USBD_CDC_STATE_RESET;
+  }
+
+  stm32l4_usbd_cdc_rearm(device);
+  if (device->rx_pending)
+  {
+    device->rx_pending = 0;
+    if (usbd_cdc && usbd_cdc->rx_count && (usbd_cdc->events & USBD_CDC_EVENT_RECEIVE))
+    {
+      (*usbd_cdc->callback)(usbd_cdc->context, USBD_CDC_EVENT_RECEIVE);
+    }
+  }
+
+  if (device->tx_complete)
+  {
+    stm32l4_usbd_cdc_tx_done2(device);
+  }
+}
+
+static void stm32l4_usbd_cdc_resume_callback() {
+  stm32l4_usbd_cdc_resume_callback2(&stm32l4_usbd_cdc_device);
+  stm32l4_usbd_cdc_resume_callback2(&stm32l4_usbd_webusb_device);
+}
+
 static void stm32l4_usbd_cdc_init2(stm32l4_usbd_cdc_device_t* device, USBD_HandleTypeDef *USBD) {
   stm32l4_usbd_cdc_t *usbd_cdc = device->instances[0];
   
   device->USBD = USBD;
   device->rx_busy = 0;
+  device->rx_pending = 0;
   device->tx_busy = 0;
-  device->tx_flush = 0;
+  device->tx_complete = 0;
   device->control = 0;
+  device->dtr_lost = 0;
   device->suspended = 0;
   device->timeout = 0;
   
@@ -169,6 +198,7 @@ static void stm32l4_usbd_cdc_init2(stm32l4_usbd_cdc_device_t* device, USBD_Handl
 
 static void stm32l4_usbd_cdc_deinit2(stm32l4_usbd_cdc_device_t* device) {
   stm32l4_usbd_cdc_t *usbd_cdc = device->instances[0];
+  uint32_t events = USBD_CDC_EVENT_RESET | (device->tx_busy ? USBD_CDC_EVENT_TRANSMIT : 0);
   
   if (usbd_cdc && (usbd_cdc->state > USBD_CDC_STATE_INIT))
   {
@@ -178,21 +208,33 @@ static void stm32l4_usbd_cdc_deinit2(stm32l4_usbd_cdc_device_t* device) {
   USBD_RegisterCallbacks(NULL, NULL, NULL);
   
   device->control = 0;
+  device->dtr_lost = 0;
   device->suspended = 0;
   
-  if (device->tx_busy && !device->tx_flush)
+  device->rx_busy = 0;
+  device->rx_pending = 0;
+  device->tx_busy = 0;
+  device->tx_complete = 0;
+  device->timeout = 0;
+  device->cdc_info.lineState = 0;
+  device->USBD = NULL;
+
+  /* The class has closed both endpoints. Discard unread input and notify
+   * the wrapper even when only a short, unsent SOF packet was queued.
+   */
+  if (usbd_cdc && (usbd_cdc->state == USBD_CDC_STATE_RESET))
   {
-    if (usbd_cdc && (usbd_cdc->events & USBD_CDC_EVENT_TRANSMIT))
+    usbd_cdc->rx_read = 0;
+    usbd_cdc->rx_write = 0;
+    usbd_cdc->rx_wrap = usbd_cdc->rx_size;
+    usbd_cdc->rx_count = 0;
+
+    events &= usbd_cdc->events;
+    if (events)
     {
-      (*usbd_cdc->callback)(usbd_cdc->context, USBD_CDC_EVENT_TRANSMIT);
+      (*usbd_cdc->callback)(usbd_cdc->context, events);
     }
   }
-  
-  device->rx_busy = 0;
-  device->tx_busy = 0;
-  device->tx_flush = 0;
-  
-  device->USBD = NULL;
 }
 
 static void stm32l4_usbd_cdc_control2(stm32l4_usbd_cdc_device_t* device, uint8_t command, uint8_t *data, uint16_t length) {
@@ -220,7 +262,17 @@ static void stm32l4_usbd_cdc_control2(stm32l4_usbd_cdc_device_t* device, uint8_t
     
     if (command == USBD_CDC_SET_CONTROL_LINE_STATE)
     {
-      device->cdc_info.lineState = (uint16_t)((data[2] << 0) | (data[3] << 8));
+      /* A terminal can close without a USB reset. Preserve the existing
+       * flush behavior for hosts that never assert DTR. */
+      if (data[2] & 1)
+      {
+        device->dtr_lost = 0;
+      }
+      else if (device->cdc_info.lineState & 1)
+      {
+        device->dtr_lost = 1;
+      }
+      device->cdc_info.lineState = data[2];
     }
     
     if ((command == USBD_CDC_SET_LINE_CODING) || (command == USBD_CDC_SET_CONTROL_LINE_STATE))
@@ -266,15 +318,12 @@ static void stm32l4_usbd_cdc_rx_ready2(stm32l4_usbd_cdc_device_t* device, uint8_
       usbd_cdc->rx_write = 0;
     }
     
-    if (usbd_cdc->state != USBD_CDC_STATE_RESET)
+    stm32l4_usbd_cdc_rearm(device);
+    if (device->suspended)
     {
-      if ((usbd_cdc->rx_wrap - usbd_cdc->rx_count) >= USBD_CDC_DATA_MAX_PACKET_SIZE)
-      {
-	stm32l4_usbd_cdc_setrxbuffer(device);
-      }
+      device->rx_pending = 1;
     }
-    
-    if (usbd_cdc->events & USBD_CDC_EVENT_RECEIVE)
+    else if (usbd_cdc->events & USBD_CDC_EVENT_RECEIVE)
     {
       (*usbd_cdc->callback)(usbd_cdc->context, USBD_CDC_EVENT_RECEIVE);
     }
@@ -284,21 +333,26 @@ static void stm32l4_usbd_cdc_rx_ready2(stm32l4_usbd_cdc_device_t* device, uint8_
 static void stm32l4_usbd_cdc_tx_done2(stm32l4_usbd_cdc_device_t* device) {
   stm32l4_usbd_cdc_t *usbd_cdc = device->instances[0];
   
-  device->tx_busy = 0;
-  
-  if (device->tx_flush)
+  if (!device->tx_busy)
   {
-    device->tx_flush = 0;
+    return;
   }
-  else
+
+  /* CTR can be serviced before WKUP. Dispatch only once the next
+   * transfer can actually be submitted, or cancel on class teardown.
+   */
+  if (device->suspended)
   {
-    if (usbd_cdc && (usbd_cdc->state > USBD_CDC_STATE_INIT))
-    {
-      if (usbd_cdc->events & USBD_CDC_EVENT_TRANSMIT)
-      {
-	(*usbd_cdc->callback)(usbd_cdc->context, USBD_CDC_EVENT_TRANSMIT);
-      }
-    }
+    device->tx_complete = 1;
+    return;
+  }
+
+  device->tx_busy = 0;
+  device->tx_complete = 0;
+  if (usbd_cdc && (usbd_cdc->state == USBD_CDC_STATE_READY) &&
+      (usbd_cdc->events & USBD_CDC_EVENT_TRANSMIT))
+  {
+    (*usbd_cdc->callback)(usbd_cdc->context, USBD_CDC_EVENT_TRANSMIT);
   }
 }
 
@@ -392,8 +446,14 @@ bool stm32l4_usbd_cdc_destroy(stm32l4_usbd_cdc_t *usbd_cdc)
     {
 	return false;
     }
-    stm32l4_usbd_cdc_device_t* device = (stm32l4_usbd_cdc_device_t*)usbd_cdc;
+    stm32l4_usbd_cdc_device_t* device = (stm32l4_usbd_cdc_device_t*)usbd_cdc->device;
+    if (device->instances[0] != usbd_cdc)
+    {
+        return false;
+    }
     device->instances[0] = NULL;
+    usbd_cdc->device = NULL;
+    usbd_cdc->state = USBD_CDC_STATE_NONE;
 
     return true;
 }
@@ -430,7 +490,7 @@ bool stm32l4_usbd_cdc_enable(stm32l4_usbd_cdc_t *usbd_cdc, uint8_t *rx_data, uin
 	    usbd_cdc->state = device->control ? USBD_CDC_STATE_READY : USBD_CDC_STATE_RESET;
 	}
 
-	stm32l4_usbd_cdc_setrxbuffer(device);
+	stm32l4_usbd_cdc_rearm(device);
     }
     else
     {
@@ -447,6 +507,9 @@ bool stm32l4_usbd_cdc_disable(stm32l4_usbd_cdc_t *usbd_cdc)
 	return false;
     }
 
+    stm32l4_usbd_cdc_device_t* device = (stm32l4_usbd_cdc_device_t*)usbd_cdc->device;
+    device->rx_busy = 0;
+    device->rx_pending = 0;
     usbd_cdc->state = USBD_CDC_STATE_INIT;
 
     usbd_cdc->rx_data  = NULL;
@@ -534,13 +597,7 @@ unsigned int stm32l4_usbd_cdc_receive(stm32l4_usbd_cdc_t *usbd_cdc, uint8_t *rx_
 	armv7m_atomic_sub(&usbd_cdc->rx_count, rx_total);
     }
 
-    if (!device->rx_busy && (usbd_cdc->state != USBD_CDC_STATE_RESET))
-    {
-	if ((usbd_cdc->rx_wrap - usbd_cdc->rx_count) >= USBD_CDC_DATA_MAX_PACKET_SIZE)
-	{
-	  stm32l4_usbd_cdc_setrxbuffer(device);
-	}
-    }
+    stm32l4_usbd_cdc_rearm(device);
 
     return rx_count;
 }
@@ -626,6 +683,12 @@ bool stm32l4_usbd_cdc_transmit(stm32l4_usbd_cdc_t *usbd_cdc, const uint8_t *tx_d
 
 	return (status == 0);
     }
+}
+
+bool stm32l4_usbd_cdc_can_flush(stm32l4_usbd_cdc_t *usbd_cdc)
+{
+    stm32l4_usbd_cdc_device_t *device = (stm32l4_usbd_cdc_device_t*)usbd_cdc->device;
+    return (usbd_cdc->state == USBD_CDC_STATE_READY) && !device->dtr_lost;
 }
 
 bool stm32l4_usbd_cdc_done(stm32l4_usbd_cdc_t *usbd_cdc)
