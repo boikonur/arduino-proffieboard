@@ -137,7 +137,7 @@ typedef struct {
 #if (DOSFS_CONFIG_VFAT_SUPPORTED == 0)
     char           find_pattern[F_MAXNAME+F_MAXEXT];
 #else /* (DOSFS_CONFIG_VFAT_SUPPORTED == 0) */
-    char           find_pattern[F_MAXLNAME];
+    char           find_pattern[F_MAXPATH];             /* include the terminating NUL */
 #endif /* (DOSFS_CONFIG_VFAT_SUPPORTED == 0) */
     uint32_t       find_clsno;
     uint32_t       find_index;

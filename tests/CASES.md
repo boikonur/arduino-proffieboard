@@ -153,6 +153,12 @@ Use HW-04 safeguards and a verified recovery image. Disable USB storage. Keep th
 4. Count returned samples on each active input before summing, as well as underflow events, rejected refill requests, callback spacing, queue failures and SAI and DMA faults. For each voice, the delivered and missing counts must sum to 44 times the number of callbacks. Check the stock underflow counter against short non-EOF input calls. Any missing sample fails continuous playback. Do not count two simultaneous channel gaps as twice the elapsed silence.
 5. Verify the files again and delete only verified scratch files. Remount, compare the SD-09 inventory and both FAT copies, repeat at the other speed and restore the application. Record the verified flash comparison and settings. Keep timing results separate from the byte and CRC verdicts.
 
+### SD-17 · VFAT directory search · P1 · Review
+
+1. On RAM-backed FAT12, FAT16 and FAT32 volumes with long names enabled, create WAV filenames of 8, 24, 128, 254 and 255 ASCII bytes including the extension. Close the files and remount. Search for each exact name and then replace its first character with `?`. Require the expected name and a complete, terminated pattern.
+2. Enumerate `*.wav` using `f_findfirst` and `f_findnext`. With the default path limit, a 256-byte pattern must return `F_ERR_TOOLONGNAME`. Reuse the search object with a valid wildcard and confirm normal iteration.
+3. Build with the standard configuration. Check that the pattern capacity equals `F_MAXPATH`, the offset of `find_clsno` remains 536 bytes and the size of `F_FIND` remains 544 bytes. Compare the firmware with a fixed build time.
+
 ## Arduino interfaces
 
 | ID and priority | Setup and procedure | Expected observation |

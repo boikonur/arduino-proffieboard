@@ -9,7 +9,7 @@ Start with the [case book](CASES.md). Use the [runner guide](README.md) to repro
 | Board menu, recipe, packaging or toolchain | PKG-01 through PKG-04, IMG-01, HOST-01 through HOST-03 | Install from the staged package on a clean host. Run HW-01 and HW-02. |
 | Linker, vector, flash, startup or power | IMG-01 through IMG-03 | HW-01 and HW-03 on both MCU families, then each affected revision |
 | Watchdog menu, loop, IWDG or LSI clock | PKG-01 through PKG-03, WDT-01 through WDT-03 | WDT-04 through WDT-07 and HW-02 on L433 and L452, including each supported PCB revision |
-| SD, DOSFS, DMA, clocks or USB mass storage | SD-01 through SD-08, SD-10 through SD-12, SD-14, SD-15, PKG-02 | SD-09, SD-12, SD-13, SD-15, SD-16 and HW-04 at both V3 speeds. Repeat applicable cases on SPI boards |
+| SD, DOSFS, DMA, clocks or USB mass storage | SD-01 through SD-08, SD-10 through SD-12, SD-14, SD-15, SD-17, PKG-02 | SD-09, SD-12, SD-13, SD-15, SD-16 and HW-04 at both V3 speeds. Repeat applicable cases on SPI boards |
 | USB or serial | IO-01 through IO-03, IO-09, IO-10, IO-12 through IO-14, HOST-01 | HW-02 with each affected USB profile |
 | Pin mapping, peripherals or Arduino libraries | IO-04 through IO-08, IO-11, IO-15, IMG-03, PKG-04 | HW-05 and affected bus checks with independent capture |
 | Downstream application | PKG-02, IMG-01 | HW-04 with a board-specific bench configuration |
