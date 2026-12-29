@@ -231,13 +231,63 @@ Every growth pass missed samples. Prepare files in advance and defer optional wr
 
 All 32 write passes, including four extra repeats on the updated core, matched the 512 MiB of expected data after remount. Both WAV files and the write file were verified before removal. Root inventory, FAT checksums and free space returned to their starting values. There were no SAI, DMA, enqueue or short file-read errors. The complete original flash image and application settings were restored and verified.
 
+## SD writes during playback
+
+Use [SD-18 through SD-22](tests/CASES.md#storage-fault-experiments) and the [application guide](TECHNICAL.md#choosing-when-to-save). The application decides which settings can wait and when the card is idle. No driver change can infer that an arbitrary write is disposable. The fork leaves existing ProffieOS configuration, clock selection and WAV playback policy unchanged.
+
+### What protected the mixer
+
+The [same mixer setup](#full-proffieos-mixer) ran on one V3 and FAT32 card at 24 and 48 MHz. Two voices played during the write tests. Each concurrent pass wrote 16 MiB in 4 KiB requests, with an explicit refill request after each unlock. A separate deferred pass queued 4,096 replaceable snapshots over 4.095 seconds. The helper retained just the last generation and length. Only after playback stopped did the callback generate and write the corresponding 16 MiB pattern. These passes measure the effect of removing storage contention. Do not use this policy for ordered data.
+
+The table counts **passes with missing input samples / passes attempted**. It includes development runs and a final repeat. The stock player holds about 11.6 ms per voice at 44.1 kHz.
+
+| Workload | 512 samples, 24 MHz | 512 samples, 48 MHz | 8,192 samples, 24 MHz | 8,192 samples, 48 MHz |
+| --- | ---: | ---: | ---: | ---: |
+| One or two voices, no writes | 0 / 8 | 0 / 8 | 0 / 2 | 0 / 2 |
+| Deferred creation and overwrite | 0 / 8 | 0 / 8 | 0 / 2 | 0 / 2 |
+| Grow a new file | 3 / 3 | 3 / 3 | 0 / 1 | 0 / 1 |
+| Overwrite an existing file | 1 / 6 | 4 / 6 | 0 / 2 | 0 / 2 |
+| Reserve and keep open | 0 / 4 | 3 / 4 | 0 / 1 | 0 / 1 |
+| Reserve, close and reopen | 2 / 3 | 1 / 3 | 0 / 1 | 0 / 1 |
+
+Preparing a reservation took 41.6–44.9 ms before playback. The first 4 KiB write then took 0.349–0.634 ms, down from 14.758–19.497 ms when growing a new file. Later writes could still stall. In the last 48 MHz stock-buffer pass, a reserved file had a 64.764 ms write and the two voices missed 4,844 and 4,732 samples. Clean SAI and DMA counters alone did not detect the shortfall.
+
+The 8,192-sample experiment covered about 186 ms when full and cost 107,520 extra bytes of static RAM across seven players. Its longest concurrent write took 28.816 ms, well below the 70.668 ms seen in another run. Its ten passes had no gaps. This is a separate workload sample. It cannot establish a minimum safe buffer size or a worst case for another card.
+
+All 62 write passes matched the expected 992 MiB after remount. All 20 deferred passes had one successful commit apiece with no writes during playback. Both FAT checksums, root inventory and free space matched after removing verified scratch files. The original application, settings and full flash contents were restored and checked.
+
+### Ordinary sector latency
+
+Alternating the old and current driver in one boot removed the small difference seen between earlier sessions. Seven 1 MiB passes per driver and speed gave 1.5857 vs 1.5856 MiB/s at 24 MHz and 1.7254 vs 1.7258 at 48 MHz. Median 512-byte calls took 305 and 280 µs respectively on both versions. Cycle counters attributed roughly 252–254 µs to waiting between command completion and observing a half-full receive FIFO. A shorter setup sequence saved about 1.5 µs before the command but did not improve total time. The fork keeps the original transport sequence.
+
+For a separate file test, each pass read the first 2 MiB WAV file in 4,096 calls. Times include close and exclude checksum work. The buffered reader uses ordinary file access and completes each refill before returning. It leaves no open sequential transfer between requests.
+
+| SD clock | 512-byte API | I/O MiB/s | Wall MiB/s | Median call | Median pass p99 |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 24 MHz | Plain `r` | 2.093 | 1.947 | 231 µs | 249 µs |
+| 24 MHz | Buffered `r`, 4 KiB | 6.214 | 5.161 | 5 µs | 629 µs |
+| 24 MHz | Sequential `rS` | 10.333 | 7.561 | 46 µs | 52 µs |
+| 48 MHz | Plain `r` | 2.087 | 1.943 | 232.5 µs | 264 µs |
+| 48 MHz | Buffered `r`, 4 KiB | 8.243 | 6.485 | 5 µs | 470.5 µs |
+| 48 MHz | Sequential `rS` | 15.568 | 10.017 | 30 µs | 35.5 µs |
+
+Each row uses six passes on the final code, three with each player buffer setting. Reported latencies are medians of the per-pass statistics. The cache speeds up repeated forward reads. A refill takes longer than one sector, so the 99th percentile increases. Repeated isolated reads still pay the device latency. The WAV player continued using its normal unbuffered file path in the mixer tests.
+
+### Filesystem and transport checks
+
+The new reservation path creates an unused name and reserves whole clusters without sending a card erase command. The alternative exclusive open grows normally on fragmented media. Both reject existing files. The application must check every operation and distinguish known space constraints from uncertain failures. A loss of power during FAT or directory updates can still leave an inconsistent volume.
+
+RAM media tests covered FAT12/16/32, fragmented and full volumes, reported allocation units from zero to 8,192 sectors, one or two FATs, cross-cluster long names, short aliases, aligned and unaligned seeks and the last sector of a 4 GiB minus one byte file. Invalid layouts that place a cluster outside the FAT, partition or device are rejected. A simulated metadata lookup could previously hide a failed write by successfully retrying its own read. Both drivers now preserve the first error on the writer and still report transport failures for recovery. In the reproducer, only the first 512 confirmed bytes remained visible after remount.
+
+These tests cover supported DOSFS FAT layouts. They do not establish compatibility with exFAT, every controller, every media condition or all card latencies. Repeat the bench work on other cards and SPI boards. Measure headroom with the actual application and available RAM.
+
 ## Next work in order
 
 | Priority and owner | Next change or investigation | Acceptance and rollback |
 | --- | --- | --- |
 | P0 · host tools | Check the native bundled tool's actual listing on every host and MCU family. The launchers reject unknown layouts and older V3 stubs using the L433 stack. Rebuild the full image with this fork. | Run HOST-01 against recorded listings before HW-02. Stop on unknown geometry or unclear identity. Independently identify V1 and V2. A matching layout cannot detect a same-size substitute or a device swap after the scan. |
 | P0 · USB bench | Verify suspend on an enumerated host, then physical removal during queued transfers. Compare throughput, interrupt latency and callbacks on both MCU families. | Run HW-02 and IO-12 through IO-14. Require recovery without a power cycle, no cross-session bytes and one release for every accepted buffer. Check audio timing under sustained writes. |
-| P0 · storage and bench | Repeat SD-15 and SD-16 on a second card and applicable cases on V1/V2 SPI. Investigate ordinary 512-byte latency and test deferring nonessential writes with real application workloads. | Finish HW-04 with a bus capture, audio and safe USB handoff. Preserve the previous build and a checked media image for rollback. |
+| P0 · storage and bench | Repeat SD-15, SD-16, SD-18, SD-20 and SD-21 across cards and on physical V1/V2 SPI where applicable. Measure refill headroom and save latency under a prop workload, including fragmented media. | Finish HW-04 with a bus capture, audio and safe USB handoff. Preserve the previous build and a checked media image for rollback. |
 | P1 · peripherals | Confirm the Wire boundary with a second controller and bus capture. Review unused timer ownership and SAI shutdown if external clocks stop. | Run IO-15 and HW-05. Check overflow status in the callback and ensure a clean next message. |
 | P1 · packaging | Compare the two hosted reports. Rebuild a release archive in a clean environment, reconcile the source version and package index, and verify checksum, installed tools and board discovery. Check the 32-bit Linux helper and Intel macOS binaries on supported hosts. | Run PKG-01 through PKG-03 on the distribution itself. A source build cannot certify the release archive. Keep the previous package available until the candidate passes. |
 
