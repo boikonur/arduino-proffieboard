@@ -305,6 +305,7 @@ CDC_BASE::Completion CDC_BASE::clearTransmit()
     _tx_count = 0;
     _tx_read = _tx_write;
     _tx_timeout = 0;
+    _tx_zlp = false;
     _tx_size = 0;
     _tx_size2 = 0;
     _tx_data2 = NULL;
@@ -361,6 +362,17 @@ void CDC_BASE::EventCallback(uint32_t events)
             ++_tx_session;
             release = clearTransmit();
         } else if ((events & USBD_CDC_EVENT_TRANSMIT) && _tx_size) {
+            // A full final packet leaves a larger CDC host read pending.
+            // Keep the final chunk accounted for until the terminating
+            // zero-length packet completes. New writes can queue behind it.
+            const bool last = (_tx_count + _tx_size2 == _tx_size);
+            if (!_tx_zlp && last && this == &Serial &&
+                (_tx_size % USBD_CDC_DATA_MAX_PACKET_SIZE == 0) &&
+                stm32l4_usbd_cdc_transmit(&_usbd_cdc, _tx_data, 0)) {
+                _tx_zlp = true;
+                return;
+            }
+            _tx_zlp = false;
             if (_tx_count) {
                 _tx_read = (_tx_read + _tx_size) & (CDC_TX_BUFFER_SIZE - 1);
                 _tx_count -= _tx_size;

@@ -64,6 +64,12 @@ The [Wire change](https://github.com/boikonur/arduino-proffieboard/commit/63f77e
 
 These observations used linked ARM images with simulated registers, endpoint responses or timer boundaries. The [manual procedures](tests/CASES.md) document the additional experiments outside CI. Timing on a powered board, bus suspend from a real host, cable removal and physical peripheral traffic still need HW-02 and HW-05.
 
+### CDC packet ending
+
+With the V3 connected to Windows, a 64-byte reply could remain pending until the next message. Two of three targeted 64-byte reads missed a 350 ms deadline while the adjacent 63- and 65-byte replies returned. The following reply released all 64 bytes intact. This is separate from the odd-length memory access fixed earlier.
+
+At the end of a CDC burst, terminate a full-size packet with a zero-length packet. Hold the final chunk until acknowledgement or teardown. Keep WebUSB framing unchanged. The expanded IO-14 procedure covers this case. On the linked V1, V2 and V3 images, 228 packet-ending checks passed, including queued writes, reset, close and suspend. Repeat the Windows read test on a physical board before marking HW-02 complete.
+
 The suspend ordering follows [ST RM0394, USB suspend and resume](https://www.st.com/resource/en/reference_manual/rm0394-stm32l41xxx42xxx43xxx44xxx45xxx46xxx-advanced-armbased-32bit-mcus-stmicroelectronics.pdf#page=1555). ST also describes the [resume state guard](https://github.com/STMicroelectronics/stm32-mw-usb-device/blob/master/Release_Notes.html).
 
 ## Next work in order

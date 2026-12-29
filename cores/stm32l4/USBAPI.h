@@ -203,7 +203,8 @@ protected:
     const uint8_t *_tx_data2;
     volatile uint32_t _tx_size2;
 
-    volatile uint32_t _tx_timeout;
+    volatile uint8_t _tx_timeout;
+    bool _tx_zlp = false;
 
     void (*_completionCallback)(void);
     void (*_receiveCallback)(void);

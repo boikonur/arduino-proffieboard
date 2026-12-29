@@ -103,6 +103,12 @@ Use a linked sketch that exercises both the ordinary write and the asynchronous 
 
 For byte counts 0 through 64, exercise both packet-memory copy directions on aligned and odd application addresses. Place guard bytes on both sides and trace reads from the source. Require an exact payload, no source read beyond its end, no writes beyond the destination and halfword accesses to packet memory. Only the unused high byte of the final packet-memory halfword may be padded. Save the length, alignment and address for any discrepancy.
 
+Also test how the host knows a CDC write has ended. A byte-for-byte comparison after the next reply can miss a stalled read.
+
+1. With the Windows serial port open, request one length byte and a numbered payload of 0 through 64 bytes. Read the reply on its own with a one-second deadline. Repeat three times. If a read stalls, send one small follow-up and record whether it releases the missing bytes. A 63-byte payload produces exactly 64 bytes on the wire.
+2. With linked code, send 1, 63, 64, 65, 127, 128, 129, 191, 192, 193, 255 and 256 bytes through both ordinary and asynchronous writes. At a full final CDC packet require one zero-length packet and exactly one release after acknowledgement. Require no extra packet between chunks of a longer transfer, after a short final packet or on WebUSB.
+3. Suspend during the zero-length packet, complete it during suspend and resume. Repeat with reset, DTR close and reopen, and another write queued behind the terminator. Check callback count, readiness and all bytes of the next message. No case should depend on sending an unrelated follow-up.
+
 ### IO-15 · Wire peripheral receive · P0 · Review
 
 1. Start Wire at a test peripheral address with onReceive recording count, status and bytes, and onRequest replying 5A 11 22 in hex. Feed an ascending sequence including lengths 0, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 255, 256 and 257. End by STOP, repeated write or repeated read. Supply the final RXNE separately and together with the end flag. Repeat via polling and the event interrupt.
