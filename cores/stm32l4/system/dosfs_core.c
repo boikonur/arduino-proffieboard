@@ -295,7 +295,7 @@ static int dosfs_volume_mount(dosfs_volume_t * volume)
     int status = F_NO_ERROR;
     dosfs_device_t *device;
     uint8_t media, write_protected;
-    uint32_t boot_blkno, tot_sec, cls_mask, cls_shift, blkcnt, au_size, product;
+    uint32_t boot_blkno, tot_sec, cls_mask, cls_shift, blkcnt, max_sec, au_size, product;
 #if (DOSFS_CONFIG_TRANSACTION_SAFE_SUPPORTED == 1)
     uint32_t boot_blkcnt;
 #endif /* (DOSFS_CONFIG_TRANSACTION_SAFE_SUPPORTED == 1) */
@@ -355,6 +355,7 @@ static int dosfs_volume_mount(dosfs_volume_t * volume)
 	    volume->serial = 0;
 
 	    boot_blkno = 0;
+	    max_sec = blkcnt;
 
 #if (DOSFS_CONFIG_TRANSACTION_SAFE_SUPPORTED == 1)
 	    /* For a FAT32 file system TRANSACTION_SAFE needs 3 blocks,
@@ -405,6 +406,7 @@ static int dosfs_volume_mount(dosfs_volume_t * volume)
 			    (boot->mbr.mbr_par_table[0].mbr_sys_id == 0x0c))
 			{
 			    boot_blkno = DOSFS_FTOHL(boot->mbr.mbr_par_table[0].mbr_rel_sec);
+			    max_sec = DOSFS_FTOHL(boot->mbr.mbr_par_table[0].mbr_tot_sec);
 
 #if (DOSFS_CONFIG_TRANSACTION_SAFE_SUPPORTED == 1)
 			    if ((boot->mbr.mbr_par_table[1].mbr_sys_id == 0x00) &&
@@ -415,7 +417,14 @@ static int dosfs_volume_mount(dosfs_volume_t * volume)
 			    }
 #endif /* (DOSFS_CONFIG_TRANSACTION_SAFE_SUPPORTED == 1) */
 
-			    status = dosfs_volume_read(volume, boot_blkno, (uint8_t*)boot);
+			    if (!boot_blkno || !max_sec || (boot_blkno >= blkcnt) || (max_sec > blkcnt - boot_blkno))
+			    {
+				status = F_ERR_INVALIDMEDIA;
+			    }
+			    else
+			    {
+				status = dosfs_volume_read(volume, boot_blkno, (uint8_t*)boot);
+			    }
 			
 			    if (status == F_NO_ERROR)
 			    {
@@ -583,9 +592,24 @@ static int dosfs_volume_mount(dosfs_volume_t * volume)
 			    }
 			}
 
+			/* The final candidate for a reservation must be inside the
+			 * partition, even if the BPB describes a larger volume.
+			 */
+			uint32_t reserved = DOSFS_FTOHS(boot->bpb40.bpb_rsvd_sec_cnt);
+			uint64_t overhead = reserved + (uint64_t)volume->fat_blkcnt * boot->bpb.bpb_num_fats;
+			if (boot->bpb.bpb_fat_sz_16 != 0)
+			{
+			    overhead += volume->root_blkcnt;
+			}
+			if (!reserved || !volume->fat_blkcnt || (tot_sec > max_sec) ||
+			    (overhead + volume->cls_blk_size > tot_sec))
+			{
+			    status = F_ERR_INVALIDMEDIA;
+			}
+
 			if (status == F_NO_ERROR)
 			{
-			    volume->last_clsno = (((boot_blkno + tot_sec) - volume->cls_blk_offset) >> volume->cls_blk_shift) -1;
+			    volume->last_clsno = ((tot_sec - (uint32_t)overhead) >> volume->cls_blk_shift) + 1;
 
 #if (DOSFS_CONFIG_SEQUENTIAL_SUPPORTED == 1) || (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1)
 			    if (au_size == 0)
@@ -658,6 +682,22 @@ static int dosfs_volume_mount(dosfs_volume_t * volume)
 				    {
 					volume->type = DOSFS_VOLUME_TYPE_FAT32;
 				    }
+				}
+
+				/* Include both reserved entries and the last packed FAT12 byte.
+				 * Otherwise a FAT update can spill into the mirror or user data.
+				 */
+				uint64_t entries = (uint64_t)volume->last_clsno + 1;
+				uint64_t bytes = (volume->type == DOSFS_VOLUME_TYPE_FAT12) ?
+				    (entries * 3 + 1) / 2 : entries << volume->type;
+
+				if ((bytes > ((uint64_t)volume->fat_blkcnt << DOSFS_BLK_SHIFT)) ||
+				    (volume->last_clsno >= DOSFS_CLSNO_RESERVED32) ||
+				    ((volume->type == DOSFS_VOLUME_TYPE_FAT32) != (boot->bpb.bpb_fat_sz_16 == 0)) ||
+				    ((volume->type == DOSFS_VOLUME_TYPE_FAT32) &&
+				     ((volume->root_clsno < 2) || (volume->root_clsno > volume->last_clsno))))
+				{
+				    status = F_ERR_INVALIDMEDIA;
 				}
 
 				if (status == F_NO_ERROR)
