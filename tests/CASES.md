@@ -73,6 +73,8 @@ Run an acknowledged CMD24 with 128 FIFO words and successful block completion. T
 | IO-07 · P1 · Review | Address Wire as a peripheral. In onRequest write 0x5A then a two-byte buffer 0x11, 0x22. Repeat with an empty handler and no handler. Repeat the original request. | Writes accept one and two bytes. Controller sees 5A 11 22 in order. Empty requests return a defined fill byte without stale data. Subsequent requests still work. Record transmitted bytes and lengths. |
 | IO-08 · P1 · Review | Construct nine Servo objects. Read before attachment, try equal limits and an invalid pin, then use an ordinary channel. Detach an earlier slot and inspect the next scheduled width. | Default valid channel reads 1500 microseconds. The ninth is unattached, reads zero and cannot affect other slots. Bad ranges fail. Scheduling uses the attached channel's own width. Keep table and pulse trace. |
 | IO-09 · P1 · Review | Compile a CDC+HID sketch referencing F8, F9 and F10. Check the Arduino key constants, then inspect the report with a synthetic host. | All compile. F9 lies between F8 and F10 and maps to HID usage 0x42. Save compiler log and report. |
+| IO-10 · P1 · Review | Build V3 with CDC+WebUSB. Inspect the returned URL descriptor first with the default, then call the landing page macro at file scope after loop with scheme 1 and text example.org/path. | The override compiles directly in the sketch. Descriptor length is 19 for the override, type 3, scheme 1. The payload excludes the scheme and NUL. The default omits the scheme too. Verify the bytes, including the first three fields. |
+| IO-11 · P1 · Review | Build a standalone C++ sketch that edits an Arduino String without using Serial. Trim tabs and spaces around text and a whitespace-only string. Remove one character at offset 2 in abXcdefgh. Replace both occurrences of abc in abcXdefghabcijklm with !. Evaluate max on 2 and 9 in both orders, then on -2 and -3. | The link resolves the platform heap implementation without sketch stubs. Trim preserves the text and empties the blank input. The other results are abcdefgh and !Xdefgh!ijklm with matching length and terminator. The maxima are 9, 9 and -2. |
 
 ## Host and hardware procedures
 
@@ -83,6 +85,10 @@ Use only the isolated fake tool described in the [runner guide](README.md#dfu-la
 * One matching target plus its other alternates must make one transfer at 0x08000000. Delayed detection must rescan. A missing file, two matching devices, scan failure or eleven empty scans must never transfer.
 * Simulate a transfer failure after 100% progress. Expect launcher exit 7 and Arduino CLI failure with the underlying status. Scan error 9 must remain 9. Repeat normal and programmer recipes on Windows.
 * Review separately with a missing alternate, a shifted base and contradictory geometry. Record any unsafe selection as a defect. The shared USB ID cannot establish board identity.
+
+### HOST-02 · OpenOCD argument forwarding · P1 · Review
+
+Copy each POSIX launcher to an isolated directory and substitute a recorder for the adjacent openocd.bin. Invoke with zero arguments, the seven expanded platform arguments including a path with spaces, then ten arguments including an empty one. Expect the recorder to receive exactly the same arguments in order. Force exit 7 and check that the launcher returns 7. Never invoke the bundled programmer for this case.
 
 ### Bench cases · Manual only
 
