@@ -204,7 +204,7 @@ fault injection on simulated media and the physical throughput procedure.
 
 ### Serving WAV data while storage is busy
 
-The [ProffieOS integration](https://github.com/boikonur/ProffieOS/blob/67756e73af37fb26afdd39f9ac8cc930bbc5a1e8/SD_AUDIO.md)
+The [ProffieOS integration](https://github.com/boikonur/ProffieOS/blob/bf1e8c0433df37a6180a043fbd98dcea3497a8c3/SD_AUDIO.md)
 uses this core's `DOSFS_BUFFERED_READER_PREFETCH` capability. A foreground
 owner calls `prefetch()` before writing. Each call transfers at most 2 KiB
 and can do nothing if there is insufficient free space or no more data.
@@ -218,15 +218,22 @@ seven WAV players. Its 512-sample output rings stay in place. Earlier
 cores and explicit fixed-slot settings retain separate fallback paths.
 The board package alone does not allocate the pool.
 
-The optional mixed write reserve borrows 16 KiB of this pool for stable
-mono output. The DMA callback mixes at most two blocks and emits one in
-order. A foreground writer waits outside the lock until at least 174
-blocks are ready, then calls `AudioWriteReserve::TryLock()`. A successful
-claim skips the usual per-voice prefetch. Call `f_wait_write` even after
-a short write, check both results and release with `LOCK_SD(false)`.
-Time out and defer if the reserve cannot fill. End the transfer on all
-paths and let the queue drain. Effects can be delayed by up to about
-185 ms, so ordinary reactive playback keeps its original path.
+During stable native mono playback, the optional write reserve uses 16 KiB
+of this pool for the signed 19-bit sum of seven WAVs. The callback prepares
+at most two blocks and emits the oldest. Each 44-sample block uses 105
+bytes. Master gain, speech, the beeper and the compressor operate at output.
+An individual WAV change can lag by up to 155 future blocks, about 155 ms.
+The main loop can also be delayed by a synchronous card call. Keep reactive
+saber operation on normal playback.
+
+Poll `AudioWriteReserve::TryLock()` with a deadline. At least 154 blocks
+must be queued, plus nine blocks in each playing ring. The call checks
+the mounted volume, primes the readers and checks readiness again. The
+decoder can consume already cached bytes during a write. On refusal keep
+the source data and offset and return to the loop. Call `f_wait_write`
+even after a short write, check both results and release the lock with
+`LOCK_SD(false)`. End on all paths and let the queue drain. Defer the
+transfer if the readers cannot keep up. No fixed reserve covers all stalls.
 
 `DOSFS_BUFFERED_READER_IS_OPEN` exposes the reader's existing handle
 state via `isOpen()`. A changed external slice can encode a pending

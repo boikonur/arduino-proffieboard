@@ -330,13 +330,55 @@ Only opt in for stable playback where delayed effects are acceptable. Refill spe
 
 The final native mono path uses the inactive DMA half directly, removing the temporary sample array. With GCC 15 and the write API explicitly linked, the V3 test configuration used 54,592 static bytes. The DAC interrupt's own compiled frame fell from 112 bytes before this work to 48. These measurements do not include the full nested stack or the runtime heap. Check the target configuration and verify the deadline on hardware.
 
+## Shorter WAV delay and live master controls
+
+The [paired ProffieOS build](https://github.com/boikonur/ProffieOS/blob/bf1e8c0433df37a6180a043fbd98dcea3497a8c3/SD_AUDIO.md#choosing-a-write-policy)
+packs seven WAVs into a signed 19-bit sum. The previous reserve stored
+fully processed samples. The new one adds speech, the beeper and master
+gain at output. WAV changes can wait for up to 155 earlier blocks
+(154.65 ms), down from 185 (184.58 ms). A foreground request still has
+to reach the mixer. Keep interactive playback outside this mode.
+
+[SD-29](tests/CASES.md#storage-fault-experiments)
+exercises the controls separately from the seven voices. In a host
+comparison against direct playback, 336 individual WAV mutes followed
+exactly the queued audio. The tests varied gain and live inputs and
+checked every possible seven-voice sum. In a separate slow-read series,
+all 3,072 simulated holds completed without underflow while active.
+One case lost four samples after drain, during normal playback.
+Longer holds also reached the reserve limit. Defer nonessential writes.
+
+With the API retained, V3 GCC 15 static RAM fell from 54,592 to 54,576
+bytes. GCC 14 went from 54,576 to 54,568. The storage budget is unchanged.
+Both compilers used 240 bytes from the DAC handler through dispatch to
+the streams, previously 280. The handler now includes the accumulator,
+so comparing only its own frame would miss the former nested mixer frame.
+This excludes the stream implementations, interrupt context and heap.
+The change used 1,088 more bytes of flash with GCC 15 and 1,104 with GCC 14.
+
+On one V3 with a FAT32 card, 15 seven-voice passes at 24 and 48 MHz
+verified 240 MiB after remount. The control test deliberately muted one
+block every MiB. All 240 changes silenced the next generated block and
+restored output on the following one. The longest interval from setting
+gain to completing the silent block was 0.849 ms rounded up. This digital
+measurement excludes command dispatch, DMA playback and speaker latency.
+
+All voice samples were supplied. All 293,887 queued blocks drained with
+matching per-pass checksums over the signed sums. The longest natural
+write request was 134.731 ms, including 121.962 ms with transmission
+active. Eight added 138.55 ms waits and eight added 155 ms waits ran
+across the two speeds. The largest elapsed request was 162.117 ms.
+Including preparation, holds, flush, close and drain, this series averaged
+0.82 MiB/s. A writer waited up to 928 ms outside the transaction before
+admission. Keep a deadline and continue serving the main loop on refusal.
+
 ## Next work in order
 
 | Priority and owner | Next change or investigation | Acceptance and rollback |
 | --- | --- | --- |
 | P0 · host tools | Check the native bundled tool's actual listing on every host and MCU family. The launchers reject unknown layouts and older V3 stubs using the L433 stack. Rebuild the full image with this fork. | Run HOST-01 against recorded listings before HW-02. Stop on unknown geometry or unclear identity. Independently identify V1 and V2. A matching layout cannot detect a same-size substitute or a device swap after the scan. |
 | P0 · USB bench | Verify suspend on an enumerated host, then physical removal during queued transfers. Compare throughput, interrupt latency and callbacks on both MCU families. | Run HW-02 and IO-12 through IO-14. Require recovery without a power cycle, no cross-session bytes and one release for every accepted buffer. Check audio timing under sustained writes. |
-| P0 · storage and bench | Repeat SD-15, SD-16, SD-18, SD-20, SD-21, SD-23, SD-24, SD-26 and SD-28 across cards and on physical V1/V2 SPI where applicable. Measure refill headroom and save latency under a prop workload, including fragmented media. | Finish HW-04 with a bus capture, audio and safe USB handoff. Preserve the previous build and a checked media image for rollback. |
+| P0 · storage and bench | Repeat SD-15, SD-16, SD-18, SD-20, SD-21, SD-23, SD-24, SD-26, SD-28 and SD-29 across cards and on physical V1/V2 SPI where applicable. Measure refill headroom and save latency under a prop workload, including fragmented media. | Finish HW-04 with a bus capture, audio and safe USB handoff. Preserve the previous build and a checked media image for rollback. |
 | P1 · peripherals | Confirm the Wire boundary with a second controller and bus capture. Review unused timer ownership and SAI shutdown if external clocks stop. | Run IO-15 and HW-05. Check overflow status in the callback and ensure a clean next message. |
 | P1 · packaging | Compare the two hosted reports. Rebuild a release archive in a clean environment, reconcile the source version and package index, and verify checksum, installed tools and board discovery. Check the 32-bit Linux helper and Intel macOS binaries on supported hosts. | Run PKG-01 through PKG-03 on the distribution itself. A source build cannot certify the release archive. Keep the previous package available until the candidate passes. |
 
