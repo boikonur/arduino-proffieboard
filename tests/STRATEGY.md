@@ -31,7 +31,7 @@ Start with the [case book](CASES.md). Use the [runner guide](README.md) to repro
 | V1, L433CC | SPI SD, CDC, V1 pin routing | 256 KiB flash, 240 KiB with EEPROM, 64 KiB total RAM |
 | V2, L433CC | SPI SD, CDC, V2 pin routing | Same memory limits, separate pin checks. Avoid sharing PB11 with optional Serial1 RX during SD use. |
 | V3, L452RE | High-speed SDIO, CDC, V3 pin routing | Standard SDIO and saved legacy option, 496 KiB application ceiling, 160 KiB total RAM |
-| Hosts | Windows, Linux x64 and macOS on Apple Silicon | Native launcher on each. Arduino upload/programmer recipes on Windows. On macOS, verify the arm64 host and start the bundled Intel `dfu-suffix` under Rosetta. |
+| Hosts | Windows, Linux x64 and macOS on Apple Silicon and Intel | Native launcher on each. Arduino upload/programmer recipes on Windows. Record [native Mac results](README.md#native-mac-checks) separately before release. Verify the Intel suffix tool on both Macs, including Rosetta on arm64. |
 
 Use the [workflow](../.github/workflows/proffieboard.yml) for exact dependency revisions. Static RAM in the report excludes stack, heap and alignment gaps. Compare the flash payload without the 16-byte DFU suffix. Investigate size changes against a same-toolchain baseline, especially on L433.
 

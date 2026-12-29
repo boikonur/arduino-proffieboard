@@ -2,6 +2,8 @@ name: Proffieboard regression tests
 
 on:
   push:
+    branches: ['**']
+    tags-ignore: ['macos-test/**']
   pull_request:
   workflow_dispatch:
 
@@ -14,12 +16,8 @@ concurrency:
 
 jobs:
   launchers:
-    name: DFU launchers / ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-26]
-    runs-on: ${{ matrix.os }}
+    name: DFU launchers / ubuntu-24.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -28,15 +26,13 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.11'
-      - name: Verify Apple Silicon and start the bundled Intel suffix tool under Rosetta
-        if: runner.os == 'macOS'
+      - name: Check packaged Mac executables before native testing
         run: |
-          arch=$(uname -m)
-          echo "macOS architecture: $arch"
-          test "$arch" = arm64
-          file tools/macosx/dfu-suffix
-          tools/macosx/dfu-suffix --version
-      - name: Run HOST-01 with fake dfu-util
+          for tool in tools/macosx/{dfu-suffix,dfu-util}; do
+            test -x "$tool"
+            file "$tool" | grep -F 'Mach-O 64-bit x86_64 executable'
+          done
+      - name: Run HOST-01 for Linux and Mac launchers with fake dfu-util
         run: python tests/test_upload.py
 
   boards:

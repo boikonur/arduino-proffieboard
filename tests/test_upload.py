@@ -4,7 +4,9 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
+import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 VID, PID = '0x1209', '0x6668'
@@ -86,6 +88,21 @@ def mock_image(v3):
     return bytes.fromhex(stack + '43000008') + bytes(1040)
 
 
+def check_suffix(tmp, tool):
+    # Exercise the Arduino post-build command on a disposable file. No USB access.
+    image = tmp / 'suffix & test.dfu'
+    payload = mock_image(True)[:-16]
+    image.write_bytes(payload)
+    subprocess.run([tool, '-v', VID, '-p', PID, '-d', '0xffff', '-a', image],
+                   check=True, timeout=10)
+    data = image.read_bytes()
+    assert data[:-16] == payload, 'Unexpected DFU size or changed payload'
+    assert data[-16:-10] == bytes.fromhex('ffff 6866 0912'), 'Wrong device, PID or VID'
+    assert data[-8:-4] == b'UFD\x10', 'Invalid DFU suffix signature or length'
+    assert int.from_bytes(data[-4:], 'little') == (zlib.crc32(data[:-4]) ^ 0xffffffff), 'Invalid DFU CRC'
+    print(f'{tool.name}: verified payload, identifiers, signature and CRC', flush=True)
+
+
 def launchers(tmp, fake):
     image = tmp / 'board & test (v3)!.ino.dfu'
     image.write_bytes(mock_image(True))
@@ -102,8 +119,10 @@ def launchers(tmp, fake):
             command = ['cmd.exe', '/d', '/v:off', '/c', 'call', script]
         else:
             script = shutil.copy2(source / 'stm32l4-upload', folder)
-            bash = (Path(os.environ['ProgramFiles']) / 'Git/bin/bash.exe' if os.name == 'nt' else '/bin/bash')
-            command = [bash, Path(script).as_posix()]
+            # Use the packaged shebang and execute bit on POSIX, as Arduino does.
+            command = [script]
+            if os.name == 'nt':
+                command = [Path(os.environ['ProgramFiles']) / 'Git/bin/bash.exe', Path(script).as_posix()]
         cmd = [*command, VID, PID, image]
         check(tmp, cmd, image, 0, 1, 1, '100%', first=BOARD + '\n' + BOARD.replace('alt=0', 'alt=1'))
         check(tmp, cmd, image, 0, 2, 1, '#', first=NOISE, next_scan=BOARD.replace('df11', 'DF11'))
@@ -156,6 +175,8 @@ def main():
         tmp = Path(directory)
         fake = make_fake(tmp)
         launchers(tmp, fake)
+        if sys.platform == 'darwin':
+            check_suffix(tmp, ROOT / 'tools/macosx/dfu-suffix')
         if args.cli and os.name == 'nt':
             arduino_recipes(tmp, fake, args.cli, args.config)
 

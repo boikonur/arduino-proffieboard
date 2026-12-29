@@ -21,6 +21,24 @@ Run `python tests/test_upload.py` for the Bash launchers on Linux or macOS. On W
 
 The synthetic image has representative boot vectors and no executable payload. For the separate manual [HOST-01 checks](CASES.md#host-01--dfu-selection-and-status--p0--ci-and-review), use full images in the isolated fixture. The launcher checks the ROM listing, length and initial vectors. It cannot certify the entire file or distinguish V1 from V2. Rebuild older V3 images with the L452 boot stub. Check any unfamiliar ROM listing before changing the supported formats.
 
+### Native Mac checks
+
+Every ordinary push and pull request runs both Bash launchers against the recorder on Ubuntu. Linux also checks the executable bits and Intel Mach-O format of the bundled Mac tools. These checks cannot exercise Apple's Bash, macOS utilities or Rosetta.
+
+The [Mac workflow](../.github/workflows/macos.yml) runs separately for changes to Mac tools, board and platform recipes, the launcher test or that workflow, and for `v*` tags. It checks Apple Silicon and Intel independently. Each Mac runs the packaged launchers and uses the real `dfu-suffix` to append a suffix to a temporary file. The test verifies the payload, device identifiers, signature and CRC. Only the Apple Silicon job tests Rosetta.
+
+If GitHub cannot allocate a Mac, rerun the missing job from Actions or run the same checks from the revision on a Mac with Python 3.11. No board is needed.
+
+```sh
+git rev-parse HEAD
+uname -sm
+file tools/macosx/dfu-suffix
+tools/macosx/dfu-suffix --version
+python3 tests/test_upload.py
+```
+
+For a fresh Mac-only run on a fork where the default branch lacks the workflow, push the revision as a unique `macos-test/<name>` tag. The Actions **Run workflow** button requires the workflow on the default branch. Record the commit and host architecture with the result. A skipped or unassigned Mac job leaves native coverage outstanding.
+
 ## What the tests enforce
 
 - Inspect the linker's actual boot object load and both vector tables. Check that the DFU contains the 1 KiB stub and that the IAP payload matches the rest. Validate both suffixes. Run the linked Thumb code with simulated clocks, RTC flags and ROM vectors. Verify the destination, stack, remap, vector base and clearing of the DFU request. RAM is left unmapped during these two handoffs to detect accidental stack writes before the application takes over.
