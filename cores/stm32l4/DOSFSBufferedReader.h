@@ -2,6 +2,7 @@
 #define DOSFS_BUFFERED_READER_H
 #define DOSFS_BUFFERED_READER_PREFETCH 1
 #define DOSFS_BUFFERED_READER_EXTERNAL 1
+#define DOSFS_BUFFERED_READER_MINIMUM 1
 
 #include <dosfs_api.h>
 #include <limits.h>
@@ -115,15 +116,7 @@ public:
 
     // One foreground read per call. Leave the current range intact until
     // all data has arrived. Reuse only sectors the consumer has finished.
-    bool prefetch() {
-        if (!file_ || error_ || !buffer_.capacity) return false;
-        // Top up even a partially free window. Waiting for a full 2 KiB
-        // batch can leave only one sector in a small shared buffer.
-        const size_t free = buffer_.capacity - (end_ - position());
-        const size_t batch = free - free % F_SECTOR_SIZE;
-        if (!batch || end_ == length_) return true;
-        return append(batch < 2048 ? batch : 2048);
-    }
+    bool prefetch() { return prefetchAtLeast(F_SECTOR_SIZE); }
 
     size_t read(uint8_t *dst, size_t count) {
         if (!file_ || !dst || error_ || !buffer_.capacity) return 0;
@@ -169,6 +162,16 @@ private:
     }
 
 protected:
+    bool prefetchAtLeast(size_t minimum) {
+        if (!file_ || error_ || !buffer_.capacity) return false;
+        if (minimum > 2048) minimum = 2048;
+        if (minimum > buffer_.capacity) minimum = buffer_.capacity;
+        const size_t free = buffer_.capacity - (end_ - position());
+        const size_t batch = free - free % F_SECTOR_SIZE;
+        if (!batch || batch < minimum || end_ == length_) return true;
+        return append(batch < 2048 ? batch : 2048);
+    }
+
     F_FILE *file_ = nullptr;
     uint32_t position_ = 0;
     uint32_t length_ = 0;
@@ -189,6 +192,12 @@ class DOSFSBufferedReader : public dosfs_reader::Reader<dosfs_reader::Fixed<Byte
 class DOSFSExternalReader : public dosfs_reader::Reader<dosfs_reader::External> {
 public:
     size_t capacity() const { return buffer_.capacity; }
+
+    // Batch small refills by waiting for at least minimum bytes of free
+    // whole sectors, capped at one read or the window size. A wrap or the
+    // file tail can still shorten the actual read. The default is one sector.
+    using dosfs_reader::Reader<dosfs_reader::External>::prefetch;
+    bool prefetch(size_t minimum) { return prefetchAtLeast(minimum); }
 
     bool bind(uint8_t *data, size_t bytes) {
         if (!data || reinterpret_cast<uintptr_t>(data) % 4 ||
