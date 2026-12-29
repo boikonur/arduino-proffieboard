@@ -163,7 +163,33 @@ The playback fixture streamed a quiet PCM tone from the card over SAI and DMA. I
 | Missing samples while refilling from SD | 12,392 | 12,488 |
 | 16 MiB overwrite, 16,384-sample ring and larger refills | 0 / 162,052 | 0 / 133,232 |
 
-No SAI underrun or DMA error was reported even when the ring emptied. The card can still be busy when the next audio read starts. The larger ring and refill size together bridged the observed delays, at a cost of 32 KiB for one stream. Seven full write passes matched independent CRCs after remount. Both scratch files were verified and deleted. The FAT checksums, directory inventory and free space matched the initial values. Repeat the physical comparison on the updated core before attributing a speedup or gap-free playback to these changes.
+No SAI underrun or DMA error was reported even when the ring emptied. The card can still be busy when the next audio read starts. The larger ring and refill size together bridged the observed delays, at a cost of 32 KiB for one stream. Seven full write passes matched independent CRCs after remount. Both scratch files were verified and deleted. The FAT checksums, directory inventory and free space matched the initial values.
+
+### V3 follow-up with the updated core
+
+The same V3 and card ran an intermediate build with the previous allocator and a cycle counter around allocation, then the [updated core](https://github.com/boikonur/arduino-proffieboard/commit/459e632) with the same counters. Each growth pass created a fresh 16 MiB file after remount. At 24 MHz writes ran alone. At 48 MHz the small ring played audio concurrently. Compare within each row.
+
+| Timed operation | Previous allocator | Updated allocator |
+| --- | ---: | ---: |
+| 24 MHz maximum allocation time | 106.236 ms | 14.866 ms |
+| 48 MHz maximum allocation time | 101.225 ms | 11.193 ms |
+| 48 MHz first 16 KiB write | 105.046 ms | 14.616 ms |
+| 48 MHz missing samples during growth | 4,544 / 108,064 | 996 / 101,200 |
+
+Two different delays occurred. At 24 MHz the previous allocator run also spent up to 116.605 ms waiting for the transmitter. Its slowest write came at request 976 of 1,024. Streaming the FAT addresses the allocation delay. It cannot remove card programming delays. Treat these maxima as observations on one card.
+
+| Updated core | 24 MHz | 48 MHz |
+| --- | ---: | ---: |
+| Playback only, missing samples / total | 0 / 141,108 | 0 / 141,108 |
+| Overwrite, 512-sample ring | 24 / 132,352 | 32 / 94,776 |
+| Overwrite, 16,384-sample ring and larger refills | 0 / 132,176 | 0 / 94,512 |
+| 512 B ordinary reads | 1.204 MiB/s | 1.283 MiB/s |
+| 512 B sequential reads | 11.412 MiB/s | 18.240 MiB/s |
+| 32 KiB ordinary reads | 10.082 MiB/s | 18.446 MiB/s |
+
+The small ring still failed gap-free playback. The updated overwrite runs also saw much shorter card waits. The change in missed samples cannot be attributed solely to the driver. Larger refills and buffering passed both overwrite tests. The 512-byte sequential rate was about 0.6% below the initial instrumented baseline at both speeds, with unchanged median call times of 41 and 25 µs. Fewer simulated instructions did not establish a hardware speedup. Ordinary 512-byte and 32 KiB rates changed by less than 0.1%.
+
+Across the three builds, 16 write passes totaling 256 MiB matched the host patterns after remount. Each session ended with both scratch files absent, both FATs matching the initial checksums and the original directory inventory and free count. Read-only extents included directory sectors, so compare raw hashes within a session. The board's original firmware and settings were restored and verified against a complete flash readback.
 
 ## Next work in order
 
@@ -171,7 +197,7 @@ No SAI underrun or DMA error was reported even when the ring emptied. The card c
 | --- | --- | --- |
 | P0 · host tools | Check the native bundled tool's actual listing on every host and MCU family. The launchers reject unknown layouts and older V3 stubs using the L433 stack. Rebuild the full image with this fork. | Run HOST-01 against recorded listings before HW-02. Stop on unknown geometry or unclear identity. Independently identify V1 and V2. A matching layout cannot detect a same-size substitute or a device swap after the scan. |
 | P0 · USB bench | Verify suspend on an enumerated host, then physical removal during queued transfers. Compare throughput, interrupt latency and callbacks on both MCU families. | Run HW-02 and IO-12 through IO-14. Require recovery without a power cycle, no cross-session bytes and one release for every accepted buffer. Check audio timing under sustained writes. |
-| P0 · storage and bench | Repeat SD-09, SD-12 and SD-13 on the updated core, a second card and V1/V2 SPI. Separate first allocation from card programming and check the full mixer under load. | Finish HW-04 with a bus capture, audio and safe USB handoff. Preserve the previous build and a checked media image for rollback. |
+| P0 · storage and bench | Repeat SD-09, SD-12 and SD-13 on a second card and V1/V2 SPI. Compare 512-byte latency with identical instrumentation, capture long card waits and check the full mixer under load. | Finish HW-04 with a bus capture, audio and safe USB handoff. Preserve the previous build and a checked media image for rollback. |
 | P1 · peripherals | Confirm the Wire boundary with a second controller and bus capture. Review unused timer ownership and SAI shutdown if external clocks stop. | Run IO-15 and HW-05. Check overflow status in the callback and ensure a clean next message. |
 | P1 · packaging | Compare the two hosted reports. Rebuild a release archive in a clean environment, reconcile the source version and package index, and verify checksum, installed tools and board discovery. Check the 32-bit Linux helper and Intel macOS binaries on supported hosts. | Run PKG-01 through PKG-03 on the distribution itself. A source build cannot certify the release archive. Keep the previous package available until the candidate passes. |
 
