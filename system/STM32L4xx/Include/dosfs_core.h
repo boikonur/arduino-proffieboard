@@ -328,6 +328,7 @@ struct _dosfs_cache_entry_t {
 #define DOSFS_FILE_MODE_PREALLOCATE          0x20
 #define DOSFS_FILE_MODE_SEQUENTIAL           0x40
 #define DOSFS_FILE_MODE_RANDOM               0x80
+#define DOSFS_FILE_MODE_EXCLUSIVE            0x100 /* open only, not stored in file->mode */
 
 #if (DOSFS_CONFIG_FILE_DATA_CACHE == 1)
 #if (DOSFS_CONFIG_DATA_CACHE_ENTRIES != 0)

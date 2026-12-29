@@ -8122,7 +8122,7 @@ static int dosfs_file_open(dosfs_volume_t *volume, const char *filename, uint32_
 		    {
 			if (dir != NULL)
 			{
-			    if (mode & DOSFS_FILE_MODE_PREALLOCATE)
+			    if (mode & DOSFS_FILE_MODE_EXCLUSIVE)
 			    {
 				status = F_ERR_DUPLICATED;
 			    }
@@ -8364,7 +8364,7 @@ static int dosfs_file_open(dosfs_volume_t *volume, const char *filename, uint32_
 					file->data_cache.blkno = DOSFS_BLKNO_INVALID;
 #endif /* (DOSFS_CONFIG_FILE_DATA_CACHE == 1) */
 
-					file->mode = mode;
+					file->mode = mode & ~DOSFS_FILE_MODE_EXCLUSIVE;
 				    }
 				}
 			    }
@@ -10800,7 +10800,7 @@ F_FILE * f_open_preallocated(const char *filename, uint32_t capacity)
     }
 
     return dosfs_open_path(filename, DOSFS_FILE_MODE_READ | DOSFS_FILE_MODE_WRITE |
-                           DOSFS_FILE_MODE_CREATE | DOSFS_FILE_MODE_PREALLOCATE, capacity);
+                           DOSFS_FILE_MODE_CREATE | DOSFS_FILE_MODE_EXCLUSIVE | DOSFS_FILE_MODE_PREALLOCATE, capacity);
 }
 #endif
 
@@ -10837,6 +10837,18 @@ F_FILE * f_open(const char *filename, const char *type)
 		    mode |= (DOSFS_FILE_MODE_READ | DOSFS_FILE_MODE_WRITE);
 		    type++;
 		}
+
+		/* Exclusive creation is valid only for w. Accept both w+x and wx+. */
+		if ((c == 'w') && (*type == 'x'))
+		{
+		    mode = (mode & ~DOSFS_FILE_MODE_TRUNCATE) | DOSFS_FILE_MODE_EXCLUSIVE;
+		    type++;
+		    if ((*type == '+') && !(mode & DOSFS_FILE_MODE_READ))
+		    {
+			mode |= DOSFS_FILE_MODE_READ;
+			type++;
+		    }
+		}
 	    }
 	    else
 	    {
@@ -10852,7 +10864,7 @@ F_FILE * f_open(const char *filename, const char *type)
 	    mode |= DOSFS_FILE_MODE_RANDOM;
 	}
 #if (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1)
-	else if ((c == ',') && (*type != '\0'))
+	else if ((c == ',') && (*type != '\0') && !(mode & DOSFS_FILE_MODE_EXCLUSIVE))
 	{
 	    /* Validate the entire byte limit before opening (and possibly
 	     * truncating) a file. Zero must not become an unlimited write.
