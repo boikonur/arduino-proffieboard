@@ -39,7 +39,7 @@ static void servo_event_callback(void *context, uint32_t events)
     }
 }
 
-Servo::Servo()
+Servo::Servo() : min{MIN_PULSE_WIDTH}, max{MAX_PULSE_WIDTH}
 {
     if (stm32l4_servo.state == SERVO_STATE_NONE) {
 	stm32l4_servo_create(&stm32l4_servo, TIMER_INSTANCE_TIM6, STM32L4_SERVO_IRQ_PRIORITY);
@@ -68,9 +68,16 @@ uint8_t Servo::attach(int pin, int min, int max)
 	return INVALID_SERVO;
     }
 
-    if (this->servoIndex >= MAX_SERVOS) {
+    if (this->servoIndex >= MAX_SERVOS || min < SERVO_PULSE_WIDTH || min >= max || max > INT16_MAX) {
 	return INVALID_SERVO;
     }
+
+    this->min = min;
+    this->max = max;
+    // Apply the new bounds to the first pulse, including on reattachment.
+    uint16_t &width = ServoTable.slot[this->servoIndex].width;
+    if (width < min) width = min;
+    if (width > max) width = max;
 
     if (ServoTable.slot[this->servoIndex].pin == GPIO_PIN_NONE) {
 	ServoAttached++;
@@ -80,9 +87,6 @@ uint8_t Servo::attach(int pin, int min, int max)
 
     ServoTable.slot[this->servoIndex].pin = g_APinDescription[pin].pin;
     
-    this->min  = min;
-    this->max  = max;
-
     if (stm32l4_servo.state < SERVO_STATE_READY) {
 	stm32l4_servo_enable(&stm32l4_servo, &ServoTable, servo_event_callback, NULL, SERVO_EVENT_SYNC);
     } else {
@@ -153,7 +157,12 @@ void Servo::writeMicroseconds(int width)
 
 int Servo::read() // return the value as degrees
 {
-    return map(readMicroseconds()+1, this->min, this->max, 0, 180);
+    if (this->servoIndex >= MAX_SERVOS) {
+	return 0;
+    }
+
+    int width = readMicroseconds();
+    return width >= this->max ? 180 : map(width + 1, this->min, this->max, 0, 180);
 }
 
 int Servo::readMicroseconds()
@@ -167,5 +176,5 @@ int Servo::readMicroseconds()
 
 bool Servo::attached()
 {
-    return (ServoTable.slot[this->servoIndex].pin != GPIO_PIN_NONE);
+    return this->servoIndex < MAX_SERVOS && ServoTable.slot[this->servoIndex].pin != GPIO_PIN_NONE;
 }

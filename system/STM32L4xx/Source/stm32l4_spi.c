@@ -1103,6 +1103,11 @@ __attribute__((optimize("O3"))) void stm32l4_spi_exchange(stm32l4_spi_t *spi, co
     uint8_t rx_null;
     const uint8_t tx_default = 0xff;
 
+    if (!count)
+    {
+	return;
+    }
+
     if (rx_data)
     {
 	if (tx_data)
@@ -1295,7 +1300,7 @@ uint16_t stm32l4_spi_exchange16(stm32l4_spi_t *spi, uint16_t data)
 {
     SPI_TypeDef *SPI = spi->SPI;
 
-    if (spi->cr1 & SPI_CR1_LSBFIRST)
+    if (spi->option & SPI_OPTION_LSB_FIRST)
     {
 	stm32l4_spi_wr8(SPI, &((uint8_t*)&data)[0]);
 	stm32l4_spi_wr8(SPI, &((uint8_t*)&data)[1]);
@@ -1328,7 +1333,7 @@ bool stm32l4_spi_receive(stm32l4_spi_t *spi, uint8_t *rx_data, unsigned int rx_c
     uint16_t tx_default = 0xffff;
     unsigned int count;
 
-    if (spi->state != SPI_STATE_SELECTED)
+    if (!rx_count || (spi->state != SPI_STATE_SELECTED))
     {
 	return false;
     }
@@ -1543,7 +1548,7 @@ bool stm32l4_spi_transmit(stm32l4_spi_t *spi, const uint8_t *tx_data, unsigned i
     uint32_t spi_cr1, spi_cr2;
     unsigned int count;
 
-    if (spi->state != SPI_STATE_SELECTED)
+    if (!tx_count || (spi->state != SPI_STATE_SELECTED))
     {
 	return false;
     }
@@ -1706,7 +1711,7 @@ bool stm32l4_spi_transfer(stm32l4_spi_t *spi, const uint8_t *tx_data, uint8_t *r
     uint32_t spi_cr1, spi_cr2;
     unsigned int count;
 
-    if (spi->state != SPI_STATE_SELECTED)
+    if (!xf_count || (spi->state != SPI_STATE_SELECTED))
     {
 	return false;
     }
