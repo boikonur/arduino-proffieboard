@@ -3851,12 +3851,39 @@ static int dosfs_cluster_chain_create(dosfs_volume_t *volume, uint32_t clsno, ui
     return status;
 }
 
+#if (DOSFS_CONFIG_SEQUENTIAL_SUPPORTED == 1) || (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1)
+/* Only use the AU allocator when at least one complete allocation unit
+ * fits inside the data area and spans an integral number of clusters.
+ */
+static uint32_t dosfs_clusters_per_au(dosfs_volume_t *volume)
+{
+    uint32_t unit = volume->au_size >> volume->cls_blk_shift;
+
+    if (!unit || (volume->au_size & (volume->cls_blk_size - 1)) ||
+        (volume->start_clsno < 2) || (volume->end_clsno > volume->last_clsno + 1) ||
+        (volume->end_clsno <= volume->start_clsno) ||
+        ((volume->end_clsno - volume->start_clsno) % unit))
+    {
+        return 0;
+    }
+
+    return unit;
+}
+#endif
+
 #if (DOSFS_CONFIG_SEQUENTIAL_SUPPORTED == 1)
 
 static int dosfs_cluster_chain_create_sequential(dosfs_volume_t *volume, uint32_t clsno, uint32_t clscnt, uint32_t *p_clsno_a, uint32_t *p_clsno_l)
 {
     int status = F_NO_ERROR;
     uint32_t clsno_a, clsno_b, clsno_t, clsno_n, clsno_l, clsno_s, clscnt_a, clsdata;
+
+    uint32_t unit = dosfs_clusters_per_au(volume);
+
+    if (!unit)
+    {
+        return dosfs_cluster_chain_create(volume, clsno, clscnt, p_clsno_a, p_clsno_l);
+    }
 
     clsno_b = volume->base_clsno;
     clsno_t = volume->limit_clsno;
@@ -3876,12 +3903,12 @@ static int dosfs_cluster_chain_create_sequential(dosfs_volume_t *volume, uint32_
 		if (clsno_b == volume->start_clsno)
 		{
 		    clsno_t = volume->end_clsno;
-		    clsno_b = clsno_t - (volume->au_size >> volume->cls_blk_shift);
+		    clsno_b = clsno_t - unit;
 		}
 		else
 		{
 		    clsno_t = clsno_b;
-		    clsno_b = clsno_t - (volume->au_size >> volume->cls_blk_shift);
+		    clsno_b = clsno_t - unit;
 		}
 
 		if (clsno_b == volume->base_clsno)
@@ -3910,6 +3937,19 @@ static int dosfs_cluster_chain_create_sequential(dosfs_volume_t *volume, uint32_
 		}
 	    }
 	    while ((status == F_NO_ERROR) && (clsno_n == clsno_t));
+	}
+
+	/* Another allocator may have claimed a cluster since the last
+	 * sequential write. Treat the saved position only as a hint.
+	 */
+	if (status == F_NO_ERROR)
+	{
+	    status = dosfs_cluster_read_uncached(volume, clsno_n, &clsdata);
+	    if ((status == F_NO_ERROR) && (clsdata != DOSFS_CLSNO_FREE))
+	    {
+		clsno_n = clsno_t;
+		continue;
+	    }
 	}
 
 	if (status == F_NO_ERROR)
@@ -3994,14 +4034,18 @@ static int dosfs_cluster_chain_create_sequential(dosfs_volume_t *volume, uint32_
 
 #if (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1)
 
-/* A sequential cluster chain is created by first finding a free sequentual, and then hooking it up back to front. 
- * Hence there is no inconsistent file system state.
- */
-
+/* Find a single run of whole free allocation units before linking it. */
 static int dosfs_cluster_chain_create_contiguous(dosfs_volume_t *volume, uint32_t clscnt, uint32_t *p_clsno_a)
 {
     int status = F_NO_ERROR;
     uint32_t clsno_a, clsno_n, clscnt_a, clsdata;
+
+    uint32_t unit = dosfs_clusters_per_au(volume);
+
+    if (!unit || !clscnt || (clscnt > volume->end_clsno - volume->start_clsno))
+    {
+        return F_ERR_NOMOREENTRY;
+    }
 
     clsno_a = volume->end_clsno;
     clscnt_a = 0;
@@ -4022,7 +4066,11 @@ static int dosfs_cluster_chain_create_contiguous(dosfs_volume_t *volume, uint32_
 	    }
 	    else
 	    {
-		clsno_a = (((((clsno_a << volume->cls_blk_shift) + volume->cls_blk_offset) / volume->au_size) * volume->au_size) - volume->cls_blk_offset) >> volume->cls_blk_shift;
+		/* Skip the occupied unit. Its free suffix cannot contribute
+		 * to the next candidate, which lies below this unit.
+		 */
+		clscnt_a = 0;
+		clsno_a -= (clsno_a - volume->start_clsno) % unit;
 	    }
 	}
     }
@@ -7833,8 +7881,14 @@ static int dosfs_file_reserve(dosfs_volume_t *volume, dosfs_file_t *file, uint32
 
     device = DOSFS_VOLUME_DEVICE(volume);
 
+    uint32_t unit = dosfs_clusters_per_au(volume);
+
+    if (!unit)
+    {
+        return F_ERR_NOMOREENTRY;
+    }
     clscnt = DOSFS_SIZE_TO_CLSCNT(size);
-    clscnt = ((((clscnt << volume->cls_blk_shift) + (volume->au_size -1)) / volume->au_size) * volume->au_size) >> volume->cls_blk_shift;
+    clscnt = ((clscnt + unit - 1) / unit) * unit;
 
 #if (DOSFS_CONFIG_TRANSACTION_SAFE_SUPPORTED == 0)
     status = dosfs_volume_dirty(volume);
@@ -7986,6 +8040,16 @@ static int dosfs_file_open(dosfs_volume_t *volume, const char *filename, uint32_
 				{
 				    file->first_clsno = (uint32_t)DOSFS_FTOHS(dir->dir_clsno_lo);
 				}
+
+				/* Reject invalid directory references before a truncate or
+				 * reservation can use them to access the data area.
+				 */
+				if ((status == F_NO_ERROR) &&
+				    ((file->first_clsno == DOSFS_CLSNO_NONE) ? (file->length != 0) :
+				     ((file->first_clsno < 2) || (file->first_clsno > volume->last_clsno))))
+				{
+				    status = F_ERR_INVALIDSECTOR;
+				}
 			    }
 			}
 			else
@@ -8078,7 +8142,7 @@ static int dosfs_file_open(dosfs_volume_t *volume, const char *filename, uint32_
 				}
 
 #if (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1)
-				if (size)
+				if ((status == F_NO_ERROR) && size)
 				{
 				    if (file->first_clsno == DOSFS_CLSNO_NONE)
 				    {
@@ -8088,7 +8152,7 @@ static int dosfs_file_open(dosfs_volume_t *volume, const char *filename, uint32_
 				    else
 				    {
 					clsno = file->first_clsno;
-					clscnt = 0;
+					clscnt = 1; /* Include the first cluster as well as each link. */
 
 					do
 					{
@@ -8122,19 +8186,18 @@ static int dosfs_file_open(dosfs_volume_t *volume, const char *filename, uint32_
 
 					if (status == F_NO_ERROR)
 					{
-					    if (clscnt == DOSFS_SIZE_TO_CLSCNT(size))
+					    /* A new reservation rounds its physical chain up to
+					     * a whole AU. Keep the requested byte limit on reopen.
+					     */
+					    uint32_t needed = DOSFS_SIZE_TO_CLSCNT(size);
+					    uint32_t unit = dosfs_clusters_per_au(volume);
+
+					    if ((file->length <= size) && ((clscnt == needed) ||
+					        (unit && (clscnt == ((needed + unit - 1) / unit) * unit))))
 					    {
 						file->flags |= (DOSFS_FILE_FLAG_CONTIGUOUS | DOSFS_FILE_FLAG_END_OF_CHAIN);
-						file->last_clsno = file->first_clsno + clscnt -1;
-
-						if (size >= (DOSFS_FILE_SIZE_MAX & ~volume->cls_mask))
-						{
-						    file->size = DOSFS_FILE_SIZE_MAX;
-						}
-						else
-						{
-						    file->size = (size + volume->cls_mask) & ~volume->cls_mask;
-						}
+						file->last_clsno = file->first_clsno + clscnt - 1;
+						file->size = size;
 					    }
 					    else
 					    {
