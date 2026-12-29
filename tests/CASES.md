@@ -91,7 +91,8 @@ Use only the isolated fake tool described in the [runner guide](README.md#dfu-la
 
 * One matching target plus its other alternates must make one transfer at 0x08000000. Delayed detection must rescan. A missing file, two matching devices, scan failure or eleven empty scans must never transfer.
 * Simulate a transfer failure after 100% progress. Expect launcher exit 7 and Arduino CLI failure with the underlying status. Scan error 9 must remain 9. Repeat normal and programmer recipes on Windows.
-* Review separately with a missing alternate, a shifted base and contradictory geometry. Record any unsafe selection as a defect. The shared USB ID cannot establish board identity.
+* Repeat manually on each launcher with copies of the three full images. Use alternate 0 and an internal flash base of 0x08000000 with 128 pages of 2 KiB for V1/V2 and 256 pages for V3. Expect exactly one download to the fake tool for each match. Swap the two flash layouts, including a V3 image that fits in 256 KiB. Remove the alternate field, move the base to 0x08010000 and remove the geometry, one change per run. Each must fail before download.
+* Substitute the application-only IAP, an image shorter than 1,048 bytes, a reset vector with its Thumb bit clear, and one pointing past the stub. Try a file one byte above the payload ceiling plus the 16-byte suffix. Each must fail without a download. Restore the original and confirm one download. Delete the temporary copies. The shared USB ID and identical V1/V2 layouts cannot establish board identity.
 
 ### HOST-02 · OpenOCD argument forwarding · P1 · Review
 

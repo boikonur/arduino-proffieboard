@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 VID, PID = '0x1209', '0x6668'
 SCAN = ['-l', '-d', ',0483:df11', '-a', '0']
 FOUND = 'Found DFU: [0483:df11] ver=2200, devnum=9, cfg=1, intf=0, path="1-1", alt=0, name="@Internal Flash"'
+BOARD = FOUND.replace('@Internal Flash', '@Internal Flash  /0x08000000/0256*0002Kg')
 NOISE = 'Cannot open DFU device 0483:df11\nFound Runtime: [0483:df11]\nFound DFU: [abcd:1234]'
 PROGRESS = 'Download\t[                         ]   0%  0 bytes\rDownload\t[=========================] 100%  4 bytes'
 
@@ -60,7 +61,7 @@ def make_fake(tmp):
     return exe
 
 
-def check(tmp, command, image, rc, scans, writes, message, *, first=FOUND, next_scan=FOUND,
+def check(tmp, command, image, rc, scans, writes, message, *, first=BOARD, next_scan=BOARD,
           scan_rc=0, write_rc=0, extra_env=None, fast=False):
     log = tmp / 'args.log'
     log.unlink(missing_ok=True)
@@ -79,9 +80,15 @@ def check(tmp, command, image, rc, scans, writes, message, *, first=FOUND, next_
     assert actual == [SCAN] * scans + [transfer] * writes, (actual, command, result.stdout)
 
 
+def mock_image(v3):
+    # Representative boot vectors only. No executable firmware.
+    stack = '00800220' if v3 else '00c00020'
+    return bytes.fromhex(stack + '43000008') + bytes(1040)
+
+
 def launchers(tmp, fake):
     image = tmp / 'board & test (v3)!.ino.dfu'
-    image.write_bytes(b'test')
+    image.write_bytes(mock_image(True))
     for osdir in ('linux', 'macosx', 'windows'):
         folder = tmp / osdir
         folder.mkdir()
@@ -98,11 +105,11 @@ def launchers(tmp, fake):
             bash = (Path(os.environ['ProgramFiles']) / 'Git/bin/bash.exe' if os.name == 'nt' else '/bin/bash')
             command = [bash, Path(script).as_posix()]
         cmd = [*command, VID, PID, image]
-        check(tmp, cmd, image, 0, 1, 1, '100%', first=FOUND + '\n' + FOUND.replace('alt=0', 'alt=1'))
-        check(tmp, cmd, image, 0, 2, 1, '#', first=NOISE, next_scan=FOUND.replace('df11', 'DF11'))
+        check(tmp, cmd, image, 0, 1, 1, '100%', first=BOARD + '\n' + BOARD.replace('alt=0', 'alt=1'))
+        check(tmp, cmd, image, 0, 2, 1, '#', first=NOISE, next_scan=BOARD.replace('df11', 'DF11'))
         check(tmp, cmd, image, 7, 1, 1, 'mock error 7', write_rc=7)
         check(tmp, cmd, image, 9, 1, 0, 'mock error 9', scan_rc=9)
-        check(tmp, cmd, image, 1, 1, 0, 'multiple', first=FOUND + '\n' + FOUND.replace('devnum=9', 'devnum=8'))
+        check(tmp, cmd, image, 1, 1, 0, 'multiple', first=BOARD + '\n' + BOARD.replace('devnum=9', 'devnum=8'))
         check(tmp, cmd, image, 1, 11, 0, 'timed out', first=NOISE, next_scan=NOISE)
         check(tmp, [*cmd[:-1], tmp / 'missing.dfu'], image, 2, 0, 0, 'existing DFU image')
         print(f'{osdir}: 7 launcher cases passed', flush=True)
@@ -120,7 +127,6 @@ def arduino_recipes(tmp, fake, cli, config):
     shutil.copy2(fake, tools)
     image = tmp / 'input & dir (!)%OS%' / 'Smoke.ino.dfu'
     image.parent.mkdir()
-    image.write_bytes(b'test')
     shutil.copy2(fake, tools / 'proffie-dfu.exe')
     cmd = [cli, 'upload', '--discovery-timeout', '50ms', '--upload-property',
            'upload.use_1200bps_touch=false', '--input-dir', image.parent, ROOT / 'tests/Smoke']
@@ -128,12 +134,14 @@ def arduino_recipes(tmp, fake, cli, config):
         cmd.extend(['--config-file', config.resolve()])
     env = {'ARDUINO_DIRECTORIES_USER': str(tmp)}
     for model in ('Proffieboard-L433CC', 'ProffieboardV2-L433CC', 'ProffieboardV3-L452RE'):
+        v3 = 'V3' in model
+        listing = BOARD if v3 else BOARD.replace('0256*', '0128*')
+        image.write_bytes(mock_image(v3))
         for extra in ([], ['--programmer', 'dfu']):
             recipe = [*cmd, '--fqbn', 'isolated:stm32l4:' + model, *extra]
-            fast = 'V3' in model
-            check(tmp, recipe, image, 0, 1, 1, '100%', extra_env=env, fast=fast)
+            check(tmp, recipe, image, 0, 1, 1, '100%', first=listing, extra_env=env, fast=v3)
             # The launcher preserves 7. Arduino CLI reports that status and returns 1.
-            check(tmp, recipe, image, 1, 1, 1, 'exit status 7', write_rc=7, extra_env=env, fast=fast)
+            check(tmp, recipe, image, 1, 1, 1, 'exit status 7', write_rc=7, first=listing, extra_env=env, fast=v3)
         print(f'{model}: 4 Windows upload and programmer cases passed', flush=True)
 
 

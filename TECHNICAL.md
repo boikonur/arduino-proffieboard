@@ -27,6 +27,17 @@ On V3 the driver requests high speed and checks the card's CMD6 response before
 switching to 48 MHz. Select SDIO Default Speed (`dosfs=sdmmc`) to keep the clock
 at 24 MHz. The saved `sdspi` option also uses standard-speed SDIO on V3.
 
+## DFU target checks
+
+Connect only the intended board. The launchers require a single DFU target with explicit alternate 0
+and internal flash at 0x08000000. They compare the reported 2 KiB page count with the full image's
+initial stack pointer and check its size and reset vector. The USB ID is shared, and V1 and V2 have
+the same geometry. Confirm the physical version independently.
+
+Use the full DFU file. An IAP omits the first 1 KiB. Rebuild older V3 images with the L452 boot stub.
+If a layout is rejected, record the listing and check the MCU and board selection before retrying.
+A completed progress bar alone cannot confirm the transfer. Check the final exit status.
+
 ## Rebuilding the system libraries
 
 Arduino links the prebuilt libraries in `system/STM32L4xx/Lib`. After editing the system sources,
