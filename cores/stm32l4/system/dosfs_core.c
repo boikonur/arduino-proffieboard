@@ -7638,7 +7638,7 @@ static int dosfs_file_shrink(dosfs_volume_t *volume, dosfs_file_t *file)
 static int dosfs_file_extend(dosfs_volume_t *volume, dosfs_file_t *file, uint32_t length)
 {
     int status = F_NO_ERROR;
-    uint32_t clsno, clscnt, clsno_a, clsno_l, clsno_n, clsdata, blkno, blkno_e, blkcnt, count, size, position, offset, length_o;
+    uint32_t clsno, clscnt, clsno_a, clsno_l, clsno_n, clsdata, blkno, blkno_e, blkcnt, count, size, position, length_o;
     dosfs_cache_entry_t *entry;
 
     /* Compute below:
@@ -7840,7 +7840,6 @@ static int dosfs_file_extend(dosfs_volume_t *volume, dosfs_file_t *file, uint32_
 	if (file->position > length_o)
 	{
 	    position = length_o;
-	    offset = (length_o + DOSFS_BLK_MASK) & ~DOSFS_BLK_MASK;
 	    count  = file->position - length_o;
 
 	    if (!(position & volume->cls_mask))
@@ -7869,7 +7868,7 @@ static int dosfs_file_extend(dosfs_volume_t *volume, dosfs_file_t *file, uint32_
 		     * be all zeros. Otherwise got throu the normal cache.
 		     */
 		
-		    if (position >= offset)
+		    if ((position & ~DOSFS_BLK_MASK) >= length_o)
 		    {
 			status = dosfs_data_cache_zero(volume, file, blkno, &entry);
 		    }
@@ -7902,7 +7901,7 @@ static int dosfs_file_extend(dosfs_volume_t *volume, dosfs_file_t *file, uint32_
 		    {
 			size = (DOSFS_BLK_SIZE - (position & DOSFS_BLK_MASK));
 
-			if (position >= offset)
+			if ((position & ~DOSFS_BLK_MASK) >= length_o)
 			{
 			    status = dosfs_data_cache_zero(volume, file, blkno, &entry);
 			}
@@ -8745,7 +8744,7 @@ static int dosfs_file_write(dosfs_volume_t *volume, dosfs_file_t *file, const ui
 {
     int status = F_NO_ERROR;
     dosfs_device_t *device;
-    uint32_t blkno, blkno_e, blkcnt, clsno, offset, position, length, length_o, total, size;
+    uint32_t blkno, blkno_e, blkcnt, clsno, position, length, length_o, total, size;
     dosfs_cache_entry_t *entry;
 
     device = DOSFS_VOLUME_DEVICE(volume);
@@ -8791,7 +8790,6 @@ static int dosfs_file_write(dosfs_volume_t *volume, dosfs_file_t *file, const ui
 
 		length_o = file->length;
 		total  = count;
-		offset = (file->length + DOSFS_BLK_MASK) & ~DOSFS_BLK_MASK;
 		length = file->position + count;
 
 		if (length > file->length)
@@ -8859,7 +8857,7 @@ static int dosfs_file_write(dosfs_volume_t *volume, dosfs_file_t *file, const ui
 			     * be all zeros. Otherwise got throu the normal cache.
 			     */
 
-			    if (position >= offset)
+			    if ((position & ~DOSFS_BLK_MASK) >= length_o)
 			    {
 				status = dosfs_data_cache_zero(volume, file, blkno, &entry);
 			    }
@@ -8889,7 +8887,7 @@ static int dosfs_file_write(dosfs_volume_t *volume, dosfs_file_t *file, const ui
 			    {
 				size = (DOSFS_BLK_SIZE - (position & DOSFS_BLK_MASK));
 
-				if (position >= offset)
+				if ((position & ~DOSFS_BLK_MASK) >= length_o)
 				{
 				    status = dosfs_data_cache_zero(volume, file, blkno, &entry);
 				}
@@ -8952,7 +8950,7 @@ static int dosfs_file_write(dosfs_volume_t *volume, dosfs_file_t *file, const ui
 				{
 				    if (count < DOSFS_BLK_SIZE)
 				    {
-					if (position >= offset)
+					if ((position & ~DOSFS_BLK_MASK) >= length_o)
 					{
 					    status = dosfs_data_cache_zero(volume, file, blkno, &entry);
 					}
