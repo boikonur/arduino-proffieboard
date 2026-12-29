@@ -19,12 +19,16 @@ struct Fixed {
 
     alignas(4) uint8_t data[Bytes];
     static constexpr size_t capacity = Bytes;
+    static constexpr size_t readBatch = 4096;
     static constexpr bool reposition = false;
     size_t index(uint32_t pos) const { return pos % Bytes; }
     void reset(uint32_t) {}
 };
 
 struct External {
+    // Limit ordinary refills so other streams get a turn when several
+    // windows run dry together, including during playback without writes.
+    static constexpr size_t readBatch = 2048;
     uint8_t *data = nullptr;
     size_t capacity = 0;
     uint32_t origin = 0;
@@ -122,7 +126,7 @@ public:
         if (!file_ || !dst || error_ || !buffer_.capacity) return 0;
         size_t copied = 0;
         while (copied < count && position_ < length_) {
-            if (position_ == end_ && !append(4096)) break;
+            if (position_ == end_ && !append(Buffer::readBatch)) break;
             size_t n = end_ - position_;
             if (n > count - copied) n = count - copied;
             copy(dst + copied, position_, n);
