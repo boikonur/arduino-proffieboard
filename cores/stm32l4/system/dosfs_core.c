@@ -7419,7 +7419,7 @@ static int dosfs_file_shrink(dosfs_volume_t *volume, dosfs_file_t *file)
 
 	    if (status == F_NO_ERROR)
 	    {
-		status = dosfs_file_sync(volume, file, FALSE, FALSE, DOSFS_CLSNO_NONE, file->length);
+		status = dosfs_file_sync(volume, file, FALSE, FALSE, DOSFS_CLSNO_NONE, 0);
 	    }
 
 #else /* (DOSFS_CONFIG_TRANSACTION_SAFE_SUPPORTED == 1) */
@@ -7429,7 +7429,7 @@ static int dosfs_file_shrink(dosfs_volume_t *volume, dosfs_file_t *file)
 	     * deleted "file->first_clsno" on disk is properly zeroed out.
 	     */
 
-	    status = dosfs_file_sync(volume, file, FALSE, FALSE, DOSFS_CLSNO_NONE, file->length);
+	    status = dosfs_file_sync(volume, file, FALSE, FALSE, DOSFS_CLSNO_NONE, 0);
 
 	    if (status == F_NO_ERROR)
 	    {
@@ -7493,13 +7493,14 @@ static int dosfs_file_shrink(dosfs_volume_t *volume, dosfs_file_t *file)
 #if (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1)
 	if (file->flags & DOSFS_FILE_FLAG_CONTIGUOUS)
 	{
-	    if (file->length >= (DOSFS_FILE_SIZE_MAX & ~volume->cls_mask))
+	    /* Freeing the tail must never increase the requested byte limit. */
+	    if (file->length < (DOSFS_FILE_SIZE_MAX & ~volume->cls_mask))
 	    {
-		file->size = DOSFS_FILE_SIZE_MAX;
-	    }
-	    else
-	    {
-		file->size = (file->length + volume->cls_mask) & ~volume->cls_mask;
+		uint32_t limit = (file->length + volume->cls_mask) & ~volume->cls_mask;
+		if (file->size > limit)
+		{
+		    file->size = limit;
+		}
 	    }
 	}
 #endif /* (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1) */
@@ -7603,6 +7604,15 @@ static int dosfs_file_extend(dosfs_volume_t *volume, dosfs_file_t *file, uint32_
 	    
 	    clsno_l = clsno;
 	    clsno_n = DOSFS_CLSNO_NONE;
+
+	    /* A zero-length file can already own a chain. Its first cluster
+	     * counts towards this extension and is where gap filling starts.
+	     */
+	    if (!length_o && (clsno != DOSFS_CLSNO_NONE))
+	    {
+		clsno_n = clsno;
+		clscnt--;
+	    }
 
 	    if (clscnt)
 	    {
@@ -7888,6 +7898,13 @@ static int dosfs_file_extend(dosfs_volume_t *volume, dosfs_file_t *file, uint32_
 		file->blkno = blkno;
 		file->blkno_e = blkno_e;
 	    }
+	    else
+	    {
+		/* A failed gap fill must not publish uninitialized sectors at close. */
+		file->length = length_o;
+		file->last_clsno = DOSFS_CLSNO_NONE;
+		file->flags &= ~DOSFS_FILE_FLAG_END_OF_CHAIN;
+	    }
 	}
     }
 
@@ -8003,6 +8020,15 @@ static int dosfs_file_open(dosfs_volume_t *volume, const char *filename, uint32_
 	{
 	    status = F_ERR_WRITEPROTECT;
 	}
+#if (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1)
+	else if (size && (mode & DOSFS_FILE_MODE_TRUNCATE) &&
+		 (!dosfs_clusters_per_au(volume) ||
+		  (DOSFS_SIZE_TO_CLSCNT(size) > volume->end_clsno - volume->start_clsno)))
+	{
+	    /* A physically impossible reservation must not truncate an existing file. */
+	    status = F_ERR_NOMOREENTRY;
+	}
+#endif
 	else
 	{
 	    status = dosfs_path_find_directory(volume, filename, &filename, &clsno_d);
@@ -8224,7 +8250,8 @@ static int dosfs_file_open(dosfs_volume_t *volume, const char *filename, uint32_
 					        (unit && (clscnt == ((needed + unit - 1) / unit) * unit))))
 					    {
 						file->flags |= (DOSFS_FILE_FLAG_CONTIGUOUS | DOSFS_FILE_FLAG_END_OF_CHAIN);
-						file->last_clsno = file->first_clsno + clscnt - 1;
+						file->last_clsno = file->length ?
+						    file->first_clsno + DOSFS_OFFSET_TO_CLSCNT(file->length - 1) : DOSFS_CLSNO_NONE;
 						file->size = size;
 					    }
 					    else
@@ -10714,44 +10741,22 @@ F_FILE * f_open(const char *filename, const char *type)
 #if (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1)
 	else if ((c == ',') && (*type != '\0'))
 	{
-	    /* ",<size>". Make sure that <size> does not overflow
-	     * DOSFS_FILE_SIZE_MAX.
+	    /* Validate the entire byte limit before opening (and possibly
+	     * truncating) a file. Zero must not become an unlimited write.
 	     */
-	    while ((status == F_NO_ERROR) && (*type != '\0'))
+	    while (*type)
 	    {
-		c = *type++;
-
-		if ((c >= '0') && (c <= '9'))
-		{
-		    if (size >= (DOSFS_FILE_SIZE_MAX / 10u))
-		    {
-			size = DOSFS_FILE_SIZE_MAX;
-		    }
-		    else
-		    {
-			size = size * 10u;
-
-			if (size >= (DOSFS_FILE_SIZE_MAX - (c - '0')))
-			{
-			    size = DOSFS_FILE_SIZE_MAX;
-			}
-			else
-			{
-			    size += (c - '0');
-			}
-		    }
-		}
-		else if (*type == '\0')
-		{
-		    if (size >= DOSFS_FILE_SIZE_MAX)
-		    {
-			size = DOSFS_FILE_SIZE_MAX;
-		    }
-		}
-		else
+		uint32_t digit = (uint32_t)(*type++ - '0');
+		if ((digit > 9) || (size > (DOSFS_FILE_SIZE_MAX - digit) / 10u))
 		{
 		    status = F_ERR_NOTUSEABLE;
+		    break;
 		}
+		size = size * 10u + digit;
+	    }
+	    if (!size)
+	    {
+		status = F_ERR_NOTUSEABLE;
 	    }
 	}
 #endif /* (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1) */
