@@ -4,6 +4,7 @@
 #define DOSFS_BUFFERED_READER_EXTERNAL 1
 #define DOSFS_BUFFERED_READER_MINIMUM 1
 #define DOSFS_BUFFERED_READER_IS_OPEN 1
+#define DOSFS_BUFFERED_READER_CACHED_BYTES 1
 
 #include <dosfs_api.h>
 #include <limits.h>
@@ -83,6 +84,14 @@ public:
     uint32_t size() const { return length_; }
     uint32_t position() const { return __atomic_load_n(&position_, __ATOMIC_ACQUIRE); }
     int error() const { return error_; }
+
+    // Bytes available without file I/O. Inspect from the consumer or
+    // while it is paused. Only count data published by a completed read.
+    uint32_t cachedBytes() const {
+        if (!file_ || error_) return 0;
+        const uint32_t pos = position();
+        return __atomic_load_n(&end_, __ATOMIC_ACQUIRE) - pos;
+    }
 
     bool seek(uint32_t offset) {
         if (!file_ || error_ || offset > length_) return false;
