@@ -5781,8 +5781,10 @@ static int dosfs_path_find_callback_unique(dosfs_volume_t *volume, void *private
 		match = !memcmp(dir->dir_name, volume->dir.dir_name, sizeof(dir->dir_name));
 	    }
 	}
-
-	match = FALSE;
+	else
+	{
+	    match = FALSE;
+	}
     }
 
     return match;
@@ -6248,6 +6250,15 @@ static int dosfs_path_find_entry(dosfs_volume_t *volume, uint32_t clsno, uint32_
 
 					done = TRUE;
 				    }
+				}
+				else if (count && (callback == dosfs_path_find_callback_name) &&
+					 (volume->dir.dir_name[0] != '\0') &&
+					 !memcmp(dir->dir_name, volume->dir.dir_name, sizeof(dir->dir_name)))
+				{
+				    /* A different long name can already own this 8.3 alias.
+				     * Refuse a second primary entry with the same name.
+				     */
+				    status = F_ERR_DUPLICATED;
 				}
 
 				sequence = 0;
