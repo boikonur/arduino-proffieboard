@@ -3,6 +3,7 @@
 #define DOSFS_BUFFERED_READER_PREFETCH 1
 #define DOSFS_BUFFERED_READER_EXTERNAL 1
 #define DOSFS_BUFFERED_READER_MINIMUM 1
+#define DOSFS_BUFFERED_READER_IS_OPEN 1
 
 #include <dosfs_api.h>
 #include <limits.h>
@@ -20,7 +21,7 @@ struct Fixed {
     alignas(4) uint8_t data[Bytes];
     static constexpr size_t capacity = Bytes;
     static constexpr size_t readBatch = 4096;
-    static constexpr bool reposition = false;
+    bool needsSeek() const { return false; }
     size_t index(uint32_t pos) const { return pos % Bytes; }
     void reset(uint32_t) {}
 };
@@ -32,13 +33,15 @@ struct External {
     uint8_t *data = nullptr;
     size_t capacity = 0;
     uint32_t origin = 0;
-    bool reposition = false;
+    // A real origin is sector-aligned. While a seek is pending the
+    // window is empty, so this value is never used for indexing.
+    bool needsSeek() const { return origin == UINT32_MAX; }
+    void requireSeek() { origin = UINT32_MAX; }
 
     size_t index(uint32_t pos) const { return (pos - origin) % capacity; }
     void reset(uint32_t offset) {
         // Start on a fresh sector to avoid splitting the first refill.
         origin = offset - offset % F_SECTOR_SIZE;
-        reposition = false;
     }
 };
 
@@ -76,6 +79,7 @@ public:
         return status == F_NO_ERROR;
     }
 
+    bool isOpen() const { return file_ != nullptr; }
     uint32_t size() const { return length_; }
     uint32_t position() const { return __atomic_load_n(&position_, __ATOMIC_ACQUIRE); }
     int error() const { return error_; }
@@ -146,7 +150,7 @@ private:
     }
 
     bool append(size_t limit) {
-        if (buffer_.reposition && !seekFile(end_)) return false;
+        if (buffer_.needsSeek() && !seekFile(end_)) return false;
         // The circular window maps file offsets directly to slots. A partial
         // sector after seek still leaves the next full sector word aligned.
         const size_t index = buffer_.index(end_);
@@ -210,8 +214,8 @@ public:
 
         // A redivision can reuse every byte in the old window. Retain the
         // logical cursor and seek only if unread bytes advanced the handle.
-        if (position_ != end_) buffer_.reposition = true;
-        else if (!buffer_.reposition) buffer_.reset(position_);
+        if (position_ != end_) buffer_.requireSeek();
+        else if (!buffer_.needsSeek()) buffer_.reset(position_);
         start_ = end_ = position_;
         buffer_.data = data;
         buffer_.capacity = bytes;
