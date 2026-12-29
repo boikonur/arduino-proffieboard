@@ -2,7 +2,7 @@
 
 Start with the [strategy](STRATEGY.md) and [test cases](CASES.md). This guide covers the automated subset.
 
-Use Python 3.11, Arduino CLI 1.2.0 with its built-in tools, and xPack Arm GCC 15.2.1-1.1. The checked-in platform libraries contain GCC 15 LTO bytecode. The [workflow](../.github/workflows/proffieboard.yml) pins the compiler downloads and ProffieOS revision. Windows exercises the packaged libraries. Linux x64 rebuilds from source and needs the i386 loader for the bundled dfu-suffix tool. Open the Actions job summary for completed cases and download the board reports for logs. The reports exclude firmware.
+Use Python 3.11, Arduino CLI 1.2.0 with its built-in tools, and xPack Arm GCC 15.2.1-1.1. The [workflow](../.github/workflows/proffieboard.yml) pins the compiler downloads and ProffieOS revision. Windows and Linux both compile firmware from source. Linux x64 needs the i386 loader for the bundled dfu-suffix tool. Open the Actions job summary for completed cases and download the board reports for logs, sizes and SHA-256 hashes of the complete DFU files. The reports exclude firmware.
 
 ```powershell
 python -m pip install -r tests/requirements.txt
@@ -13,7 +13,7 @@ Add `--proffieos C:\path\to\ProffieOS` for the application builds. Select `confi
 
 **Do not upload the runner's regression sketches.** The runner uses compile-only tests and Unicorn to call ARM functions in simulated memory. The register model tests control flow and return values. It cannot verify flash programming voltages, timing, standby retention or electrical connections.
 
-The [watchdog cases](CASES.md#watchdog-recovery) use two separate sketches. `Watchdog` is an emulator fixture. The runner builds six variants with C++ LTO disabled to preserve callable entry points. System libraries still use LTO. The V3 consumer also builds with normal LTO and `watchdog=8s`. Only [WatchdogBench](bench/WatchdogBench/WatchdogBench.ino) is intended for the dedicated hardware procedure. It is excluded from the automated matrix.
+The [watchdog cases](CASES.md#watchdog-recovery) use two separate sketches. `Watchdog` is an emulator fixture. The runner builds six variants with C++ LTO disabled to preserve callable entry points. The C drivers still use LTO. The V3 consumer also builds with normal LTO and `watchdog=8s`. Only [WatchdogBench](bench/WatchdogBench/WatchdogBench.ino) is intended for the dedicated hardware procedure. It is excluded from the automated matrix.
 
 ## DFU launcher tests
 
@@ -24,7 +24,8 @@ The synthetic image has representative boot vectors and no executable payload. F
 ## What the tests enforce
 
 - Inspect the linker's actual boot object load and both vector tables. Check that the DFU contains the 1 KiB stub and that the IAP payload matches the rest. Validate both suffixes. Run the linked Thumb code with simulated clocks, RTC flags and ROM vectors. Verify the destination, stack, remap, vector base and clearing of the DFU request. RAM is left unmapped during these two handoffs to detect accidental stack writes before the application takes over.
-- Check the packaged SD driver with six synthetic CMD6 responses, including a rejected switch with nonzero current. In the [SD Association physical layer specification, section 4.3.10](https://www.sdcard.org/cms/wp-content/themes/sdcard-org/dl.php?f=Part1_Physical_Layer_Simplified_Specification_Ver7.10.pdf#page=91), bits 511–496 report maximum current or power and bits 379–376 report the selected bus function.
+- Reject precompiled objects and archives in firmware directories. Check the [CMSIS-DSP import](../system/CMSIS/README.md) and run a 16-point Q15 FFT on each board's linked code.
+- Check the SD driver with six synthetic CMD6 responses, including a rejected switch with nonzero current. In the [SD Association physical layer specification, section 4.3.10](https://www.sdcard.org/cms/wp-content/themes/sdcard-org/dl.php?f=Part1_Physical_Layer_Simplified_Specification_Ver7.10.pdf#page=91), bits 511–496 report maximum current or power and bits 379–376 report the selected bus function.
 
 - Check the SRAM2 origin and size in the linker map. Check allocated ELF sections for overlap, stack bounds and page alignment. Fill SRAM1 including the stack and require one additional byte to fail when retained data occupies SRAM2. Verify that an ordinary sketch can still use the contiguous alias.
 - Link synthetic payloads with and without the EEPROM marker at the exact limit and one byte beyond. The last bytes come from a RAM initializer. Each deliberately oversized Arduino EEPROM sketch must fail with the reserved-flash diagnostic. Verify each successful DFU payload length against the linker and check its CRC.

@@ -156,8 +156,9 @@ static uint32_t dosfs_cache[(1 +
 			    (((DOSFS_CONFIG_FILE_DATA_CACHE == 0) ? 1 : DOSFS_CONFIG_MAX_FILES) * DOSFS_CONFIG_DATA_CACHE_ENTRIES))
 			   * (DOSFS_BLK_SIZE / sizeof(uint32_t))];
 
-static const char dosfs_dirname_dot[11]    = ".          ";
-static const char dosfs_dirname_dotdot[11] = "..         ";
+/* Fixed-width FAT names occupy all 11 bytes, without a terminator. */
+static const char dosfs_dirname_dot[11]    __attribute__((nonstring)) = ".          ";
+static const char dosfs_dirname_dotdot[11] __attribute__((nonstring)) = "..         ";
 
 #if (DOSFS_CONFIG_VFAT_SUPPORTED == 1)
 
@@ -4949,7 +4950,7 @@ static inline unsigned int dosfs_name_unicode_upcase(unsigned int cc)
 
 #endif /* (DOSFS_CONFIG_UTF8_SUPPORTED == 1) */
 
-static const uint8_t dosfs_name_nibble_to_char_table[16] = "0123456789ABCDEF";
+static const uint8_t dosfs_name_nibble_to_char_table[16] __attribute__((nonstring)) = "0123456789ABCDEF";
 
 static const char *dosfs_name_cstring_to_uniname(const char *cstring, dosfs_unicode_t *uniname, uint8_t *p_unicount, uint8_t *dosname, uint8_t *p_doscase)
 {

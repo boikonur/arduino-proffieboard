@@ -20,7 +20,7 @@ with [libusb 1.0.29](https://github.com/libusb/libusb/tree/v1.0.29).
 ## Using this fork
 
 1. Place this checkout under `hardware/profezzorn/stm32l4` in your Arduino sketchbook.
-2. Use the xPack Arm GCC 15.2.1 toolchain with the bundled LTO libraries.
+2. Select an installed xPack Arm GCC toolchain. The [workflow](.github/workflows/proffieboard.yml) pins 15.2.1 for reproducible comparisons.
 3. Restart the Arduino IDE and select your board. The SD settings in the table are the defaults for new selections.
 
 On V3 the driver requests high speed and checks the card's CMD6 response before
@@ -88,17 +88,20 @@ A longer message returns the first 32 bytes and status 4. Extra bytes are draine
 still be acknowledged on the bus. The next address match clears the status.
 See [IO-12 through IO-15](tests/CASES.md) for reproduction and expected behavior.
 
-## Rebuilding the system libraries
+## Editing a driver
 
-Arduino links the prebuilt libraries in `system/STM32L4xx/Lib`. After editing the system sources,
-run the following commands from the repository root with GNU Make and the matching toolchain.
+Edit the C file in [cores/stm32l4/system](cores/stm32l4/system), such as
+[stm32l4_iwdg.c](cores/stm32l4/system/stm32l4_iwdg.c), then compile the sketch in Arduino.
+Public driver headers stay in [system/STM32L4xx/Include](system/STM32L4xx/Include).
+Arduino compiles the drivers, boot stub, assembly startup and [CMSIS-DSP](system/CMSIS/README.md)
+with the sketch toolchain. V1 and V2 select STM32L433. V3 selects STM32L452.
 
-```sh
-make -C system/STM32L4xx/Source clean
-make -C system/STM32L4xx/Source TOOLS=/path/to/xpack-arm-none-eabi-gcc-15.2.1-1.1 install
-```
-
-V1 and V2 share the STM32L433 library. V3 uses the STM32L452 library.
+The temporary build directory contains the generated `.o` files, `core.a`, linker map and images.
+Keep these out of version control. The map shows which members supplied the firmware.
+For example, check for `core.a(stm32l4_iwdg.c.o)` with the watchdog enabled.
+Use a clean build directory when changing compiler versions. The linker still uses the
+compiler's standard C and math runtime. The host executables under `tools/` handle
+packaging, debugging and uploads.
 
 ## Testing and maintenance
 

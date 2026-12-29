@@ -35,17 +35,15 @@ jobs:
         run: python tests/test_upload.py
 
   boards:
-    name: V1–V3 / ${{ matrix.libraries }}
+    name: V1–V3 / ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-2025
-            libraries: packaged
             archive: win32-x64.zip
             sha256: bae6a3d1667697ce750c3b13d6d26d80973ecedc2cc87bf04869e83447fd93ea
           - os: ubuntu-24.04
-            libraries: rebuilt
             archive: linux-x64.tar.gz
             sha256: da6a49ad4003944b823c6c93702a8787c922ab34bd7e918ec0eaf6933a9b1ff6
     runs-on: ${{ matrix.os }}
@@ -92,12 +90,6 @@ jobs:
           tar -xf $archive -C $env:RUNNER_TEMP
           if ($LASTEXITCODE -ne 0) { throw 'GCC extraction failed' }
           "GCC_ROOT=$(Join-Path $env:RUNNER_TEMP $name)" >> $env:GITHUB_ENV
-      - name: Rebuild both MCU libraries and reset stubs
-        if: matrix.libraries == 'rebuilt'
-        shell: bash
-        run: |
-          make -C system/STM32L4xx/Source clean
-          make -C system/STM32L4xx/Source -j2 TOOLS="$GCC_ROOT" install
       - name: Run HOST-01 including Windows Arduino recipes with fake dfu-util
         if: runner.os == 'Windows'
         run: python tests/test_upload.py --cli arduino-cli
@@ -112,7 +104,7 @@ jobs:
       - name: Summarize completed cases, including partial runs
         if: always()
         run: |
-          "### ${{ matrix.libraries }} libraries on ${{ matrix.os }}" >> $env:GITHUB_STEP_SUMMARY
+          "### Source build on ${{ matrix.os }}" >> $env:GITHUB_STEP_SUMMARY
           "Only completed rows are shown. A full run has 25 images and 3 required overlap rejections. No hardware was exercised." >> $env:GITHUB_STEP_SUMMARY
           if (Test-Path reports/results.csv) {
             "" >> $env:GITHUB_STEP_SUMMARY
@@ -126,7 +118,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: board-reports-${{ matrix.libraries }}
+          name: board-reports-${{ matrix.os }}
           path: |
             reports/results.csv
             reports/*.log

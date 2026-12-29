@@ -1,4 +1,12 @@
 #include <Arduino.h>
+#include <arm_math.h>
+#include <arm_const_structs.h>
+
+// Link a transform, lookup tables and the assembly bit-reversal routine.
+extern "C" __attribute__((used, noinline)) void probeFFT(q15_t *samples)
+{
+    arm_cfft_q15(&arm_cfft_sR_q15_len16, samples, 0, 1);
+}
 
 #if PROFFIEBOARD_VERSION == 1
 static_assert(DOSFS_SDCARD == 1, "V1 SD bus");

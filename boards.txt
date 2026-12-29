@@ -30,11 +30,10 @@ Proffieboard-L433CC.build.pid=0x6668
 Proffieboard-L433CC.build.did=0xffff
 Proffieboard-L433CC.build.usb_manufacturer="hubbe.net"
 Proffieboard-L433CC.build.usb_product="Proffieboard"
-Proffieboard-L433CC.build.extra_flags=-DSTM32L433xx -DPROFFIEBOARD_VERSION=1 -D__FPU_PRESENT=1 -march=armv7e-m -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 -mabi=aapcs -mslow-flash-data -fsingle-precision-constant -felide-constructors -ffast-math {build.usb_flags} {build.dosfs_flags} -DPROFFIEBOARD_WATCHDOG_MS={build.watchdog_ms}
+Proffieboard-L433CC.build.extra_flags=-DSTM32L433xx -DPROFFIEBOARD_VERSION=1 -D__FPU_PRESENT=1 -march=armv7e-m -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 -mabi=aapcs -mslow-flash-data -fsingle-precision-constant -ffast-math {build.usb_flags} {build.dosfs_flags} -DPROFFIEBOARD_WATCHDOG_MS={build.watchdog_ms}
 Proffieboard-L433CC.build.ldscript=linker_scripts/STM32L433CC_FLASH.ld
 Proffieboard-L433CC.build.openocdscript=openocd_scripts/stm32l433cc.cfg
 Proffieboard-L433CC.build.variant=STM32L433CC-Proffieboard
-Proffieboard-L433CC.build.variant_system_libs="-L{runtime.platform.path}/system/STM32L4xx/Lib" "-L{runtime.platform.path}/system/CMSIS/Lib" -lstm32l433 -larm_cortexM4lf_math
 Proffieboard-L433CC.build.variant_system_include="-I{runtime.platform.path}/system/CMSIS/Include" "-I{runtime.platform.path}/system/CMSIS/Device/ST/STM32L4xx/Include" "-I{runtime.platform.path}/system/STM32L4xx/Include" 
 
 Proffieboard-L433CC.menu.usb.cdc=Serial
@@ -142,11 +141,10 @@ ProffieboardV2-L433CC.build.pid=0x6668
 ProffieboardV2-L433CC.build.did=0xffff
 ProffieboardV2-L433CC.build.usb_manufacturer="hubbe.net"
 ProffieboardV2-L433CC.build.usb_product="Proffieboard"
-ProffieboardV2-L433CC.build.extra_flags=-DSTM32L433xx -DPROFFIEBOARD_VERSION=2 -D__FPU_PRESENT=1 -march=armv7e-m -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 -mabi=aapcs -mslow-flash-data -fsingle-precision-constant -felide-constructors -ffast-math {build.usb_flags} {build.dosfs_flags} -DPROFFIEBOARD_WATCHDOG_MS={build.watchdog_ms}
+ProffieboardV2-L433CC.build.extra_flags=-DSTM32L433xx -DPROFFIEBOARD_VERSION=2 -D__FPU_PRESENT=1 -march=armv7e-m -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 -mabi=aapcs -mslow-flash-data -fsingle-precision-constant -ffast-math {build.usb_flags} {build.dosfs_flags} -DPROFFIEBOARD_WATCHDOG_MS={build.watchdog_ms}
 ProffieboardV2-L433CC.build.ldscript=linker_scripts/STM32L433CC_FLASH.ld
 ProffieboardV2-L433CC.build.openocdscript=openocd_scripts/stm32l433cc.cfg
 ProffieboardV2-L433CC.build.variant=STM32L433CC-ProffieboardV2
-ProffieboardV2-L433CC.build.variant_system_libs="-L{runtime.platform.path}/system/STM32L4xx/Lib" "-L{runtime.platform.path}/system/CMSIS/Lib" -lstm32l433 -larm_cortexM4lf_math
 ProffieboardV2-L433CC.build.variant_system_include="-I{runtime.platform.path}/system/CMSIS/Include" "-I{runtime.platform.path}/system/CMSIS/Device/ST/STM32L4xx/Include" "-I{runtime.platform.path}/system/STM32L4xx/Include" 
 
 ProffieboardV2-L433CC.menu.usb.cdc=Serial
@@ -253,11 +251,10 @@ ProffieboardV3-L452RE.build.pid=0x6668
 ProffieboardV3-L452RE.build.did=0xffff
 ProffieboardV3-L452RE.build.usb_manufacturer="hubbe.net"
 ProffieboardV3-L452RE.build.usb_product="Proffieboard"
-ProffieboardV3-L452RE.build.extra_flags=-DSTM32L452xx -DPROFFIEBOARD_VERSION=3 -D__FPU_PRESENT=1 -march=armv7e-m -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 -mabi=aapcs -mslow-flash-data -fsingle-precision-constant -felide-constructors -ffast-math {build.usb_flags} {build.dosfs_flags} -DPROFFIEBOARD_WATCHDOG_MS={build.watchdog_ms}
+ProffieboardV3-L452RE.build.extra_flags=-DSTM32L452xx -DPROFFIEBOARD_VERSION=3 -D__FPU_PRESENT=1 -march=armv7e-m -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 -mabi=aapcs -mslow-flash-data -fsingle-precision-constant -ffast-math {build.usb_flags} {build.dosfs_flags} -DPROFFIEBOARD_WATCHDOG_MS={build.watchdog_ms}
 ProffieboardV3-L452RE.build.ldscript=linker_scripts/STM32L452RE_FLASH.ld
 ProffieboardV3-L452RE.build.openocdscript=openocd_scripts/stm32l452re.cfg
 ProffieboardV3-L452RE.build.variant=STM32L452RE-ProffieboardV3
-ProffieboardV3-L452RE.build.variant_system_libs="-L{runtime.platform.path}/system/STM32L4xx/Lib" "-L{runtime.platform.path}/system/CMSIS/Lib" -lstm32l452 -larm_cortexM4lf_math
 ProffieboardV3-L452RE.build.variant_system_include="-I{runtime.platform.path}/system/CMSIS/Include" "-I{runtime.platform.path}/system/CMSIS/Device/ST/STM32L4xx/Include" "-I{runtime.platform.path}/system/STM32L4xx/Include" 
 
 ProffieboardV3-L452RE.menu.proffiedfu.fast=Proffie Fast

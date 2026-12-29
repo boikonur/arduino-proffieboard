@@ -26,6 +26,7 @@
  * WITH THE SOFTWARE.
  */
 
+#if defined(STM32L433xx)
         .arch armv7-m
         .syntax unified
 
@@ -323,3 +324,4 @@ Default_Handler:
         def_irq_handler RNG_IRQHandler
         def_irq_handler FPU_IRQHandler
         def_irq_handler CRS_IRQHandler
+#endif /* STM32L433xx */

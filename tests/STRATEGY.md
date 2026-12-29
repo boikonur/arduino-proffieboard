@@ -18,9 +18,9 @@ Start with the [case book](CASES.md). Use the [runner guide](README.md) to repro
 
 ## Evidence and ownership
 
-1. **Author** records the source revision, compiler, host, board and complete menu selection. For a driver change, rebuild both affected archives and inspect the changed members. Run the smallest failing case before and after the patch.
-2. **Reviewer** checks that the linked image contains the fix and tests the adjacent success and failure paths. Inspect the map, the first divergent byte or event, and the actual status. Check that rollback restores source and archives together.
-3. **CI** runs on pushes and pull requests with read-only repository access. Windows uses the shipped archives. Linux rebuilds from source. Both build the pinned consumer and inspect the firmware. Hosted launchers use a fake transfer program. The summary and scoped logs identify how far the run got. A partial matrix is incomplete.
+1. **Author** records the source revision, compiler, host, board and complete menu selection. For a driver change, build the affected MCUs directly from source. Run the smallest failing case before and after the patch.
+2. **Reviewer** checks that the linked image contains the fix and tests the adjacent success and failure paths. Inspect the map, the first divergent byte or event, and the actual status. Verify that changing just the C source changes behavior and that reverting it restores the baseline (PKG-03).
+3. **CI** runs on pushes and pull requests with read-only repository access. Windows and Linux build the platform and pinned consumer from source, inspect the firmware and record DFU hashes. Hosted launchers use a fake transfer program. The summary and scoped logs identify how far the run got. A partial matrix is incomplete.
 4. **Bench operator** records the exact PCB revision, wiring, card, host and recovery method. Use an authorized spare board, disposable media and a known-good full image. Disconnect loads and other DFU targets. Stop on any identity or power uncertainty. Never upload the regression sketches. Hardware procedures are separate from CI.
 5. **Maintainer** links each change to case IDs, before/after evidence and remaining risks. Require the complete CI matrix, affected manual cases, and board sign-off before promoting to a release. Keep changes on the development line until that evidence exists. Recheck upstream and pinned tools when preparing the next change, one dependency at a time.
 

@@ -19,8 +19,12 @@ def symbols(elf):
 
 def check_boot(path, board, elf, sym, lines):
     part = '452' if board == 3 else '433'
-    loaded = [m[1] for line in lines if (m := re.match(r'^LOAD .*[/\\]boot_stm32l(\d+)\.o$', line))]
-    assert loaded == [part], (path, loaded, part)
+    # Arduino compiles startup and the boot stub into the temporary core.a.
+    # Only the selected assembly unit should be extracted by the linker.
+    members = {m[1] for line in lines if (m := re.search(r'core\.a\(([^)]+)\)', line))}
+    assert 'boot_stm32l4xx.c.o' in members, path
+    startup = {name for name in members if name.startswith('startup_stm32l')}
+    assert startup == {f'startup_stm32l{part}xx.S.o'}, (path, startup, part)
     boot = elf.get_section_by_name('.boot')
     assert boot['sh_addr'] == sym['vectors_stm32l4xx'] == FLASH
     assert boot['sh_size'] == 1024 and sym['__isr_vector'] == FLASH + 1024
@@ -36,7 +40,7 @@ def check_boot(path, board, elf, sym, lines):
     app_sp, app_reset = unpack_from('<II', iap)
     assert app_sp == sym['__StackTop'] and app_reset == sym['Reset_Handler']
     assert app_reset & 1 and FLASH + 1024 < app_reset < sym['__FlashImageEnd']
-    # Execute the shipped reset stub with ready clocks and synthetic ROM vectors.
+    # Execute the compiled reset stub with ready clocks and synthetic ROM vectors.
     # Deliberately leave RAM unmapped to catch stack use before either handoff,
     # especially when V3's upper SRAM2 is reserved for retained data.
     for dfu_request in (False, True):
@@ -118,6 +122,14 @@ def exercise(elf, sym, board, flash, ram, bank):
 
     count, first, last = {1: (40, 11, 13), 2: (27, 4, 10), 3: (34, 7, 3)}[board]
     assert call('probeAliases')
+    # An impulse at sample 4 rotates by -90 degrees per bin. Q15 scaling
+    # divides by 16 and may truncate the result by one least-significant bit.
+    samples = RAM + 0x3000
+    cpu.mem_write(samples, bytes(16) + pack('<h', 16384) + bytes(46))
+    call('probeFFT', samples)
+    observed = unpack('<32h', cpu.mem_read(samples, 64))
+    expected = (1024, 0, 0, -1024, -1024, 0, 0, 1024) * 4
+    assert all(abs(a - b) <= 1 for a, b in zip(observed, expected)), observed
     if board == 3:
         # A nonzero power field alone does not mean the card selected high speed.
         response = RAM + 0x3000

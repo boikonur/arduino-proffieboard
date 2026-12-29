@@ -16,11 +16,12 @@ Use the [strategy and result form](STRATEGY.md) to record each run. Each row or 
 2. Build the three defaults, V3 with `dosfs=sdmmc` and V3 with `watchdog=8s`. Compare each successful image with its baseline. Subtract 16 from DFU file size and compare with the linker's image end minus 0x08000000. Independently compare Arduino's printed size and the allocated flash sections.
 3. Expect five successful consumer builds without unresolved symbols, LTO mismatches or undeclared memory regions. Record payload and static RAM per selection. Investigate any unexplained delta, including missing exception tables. CI checks the payload against the linker. The printed-size comparison is manual.
 
-### PKG-03 · Shipped libraries versus source · P0 · CI and review
+### PKG-03 · Firmware provenance and incremental builds · P0 · CI and review
 
-1. Keep the packaged Windows build intact. On a clean Linux checkout rebuild and install both system libraries and boot objects with the same compiler release. Run the same matrix on both.
-2. Compare board, sketch, overrides, outcome and payload sizes in the two reports. Inspect differing map symbols when sizes change. For each changed driver, list archive members and verify the shipped member contains the corrected behavior using the relevant fault case below.
-3. Expect 25 valid images and three deliberate overlap rejections per job. A clean rebuild alone cannot prove archive freshness. Save both reports and the member comparison. For a release, repeat from the actual distribution archive.
+1. Run the same matrix on Windows and Linux with the pinned compiler. CI rejects `.a`, `.o`, `.obj` and `.lib` inputs in the firmware directories. Check the [CMSIS-DSP source digest and groups](../system/CMSIS/README.md). In BoardChecks, run the linked 16-point Q15 FFT on a half-scale impulse at sample 4. Expect magnitude 1024 and −90° rotation per bin, allowing one unit of truncation per component.
+2. Compare board, sketch, overrides, outcome and payload sizes in both reports. Expect 25 valid images and three deliberate overlap rejections per job. Save maps and full DFU hashes. Investigate size or symbol changes against a same-toolchain baseline. Builds with embedded timestamps can have different hashes. Repeat on the distributed package before release.
+3. In a disposable sketchbook, build V3 Watchdog with `usb=none,watchdog=8s` and the runner's C++ flags. Use `check_watchdog` to verify 8000 ms. In that copy only, pass 4000 instead of `timeout` to `stm32l4_iwdg_enable` inside `stm32l4_iwdg_auto_enable`. Rebuild in the same directory without cleaning. Expect 4000 ms in emulation and a different DFU hash. Restore the C file and rebuild. Expect 8000 ms and the original hash. Never upload the modified sketch.
+4. When changing GCC, use separate clean build directories for each version. Check the linked driver, boot and DSP cases on both MCUs. Record any LTO version errors with the offending path.
 
 ### PKG-04 · Bundled examples and pin use · P1 · Review
 
@@ -33,7 +34,7 @@ Use the [strategy and result form](STRATEGY.md) to record each run. Each row or 
 
 | ID and priority | Setup and action | Pass criteria and evidence |
 | --- | --- | --- |
-| IMG-01 · P0 · CI | For each valid ELF, inspect the boot object, reset and application vectors. Compare DFU and IAP excluding suffixes. Emulate normal reset and a pending DFU request with RAM unmapped. | L433 boot MSP is 0x2000C000, L452 is 0x20028000. The 1 KiB stub precedes the app at 0x08000400. IAP is exactly the app. Both CRCs and IDs match. Both handoffs use the destination stack and vector base, clear the request and avoid RAM writes. Save map and case log. |
+| IMG-01 · P0 · CI | For each valid ELF, check that the map selects the boot stub and exactly the matching startup assembly from the generated core. Inspect both vector tables. Compare DFU and IAP excluding suffixes. Emulate normal reset and a pending DFU request with RAM unmapped. | L433 boot MSP is 0x2000C000, L452 is 0x20028000. The 1 KiB stub precedes the app at 0x08000400. IAP is exactly the app. Both CRCs and IDs match. Both handoffs use the destination stack and vector base, clear the request and avoid RAM writes. Save map and case log. |
 | IMG-02 · P0 · CI | Run Retain, BoardChecks and synthetic linker boundaries. Fill general RAM through the stack limit, then add a byte, with and without dedicated SRAM2. Repeat flash exact fit and plus one with a RAM initializer and EEPROM marker independently present or absent. | No alias overlap or zero addresses. Dedicated use limits general RAM to 48 KiB or 128 KiB. Only ordinary images can borrow the second bank. Exact fit links. Flash overrun and dedicated RAM overflow fail for the intended reason. Each LayoutCheck must report reserved EEPROM overlap. Keep the diagnostic. |
 | IMG-03 · P0 · CI | In simulated memory, invoke the compiled flash API on invalid, wrapped, misaligned, protected and last usable page ranges. Inject unlock and controller errors. Fail EEPROM initialization once, retry and inspect both ends. | Invalid operations never program or erase. Failures are reported and the controller relocks. A retry initializes usable storage. First and last bytes read back as written. Retain the failing address, control register trace and return code on any discrepancy. |
 
@@ -122,7 +123,7 @@ For a V3 bench replay, verify the original image with two complete reads and arm
 ### WDT-01 · Menu and linkage · P1 · CI and review
 
 1. List each board's settings in Arduino CLI and inspect **Tools → Watchdog** in the IDE. Disabled comes first, followed by 4, 8, 16 and 32 seconds. Confirm a saved choice survives reopening the board.
-2. The runner checks the definitions, the implicit and explicit off states, each timeout across the matrix and a V3 ProffieOS build with 8 seconds. Confirm both system archives contain the current driver. Compare the automatic and default firmware sizes.
+2. The runner checks the definitions, the implicit and explicit off states, each timeout across the matrix and a V3 ProffieOS build with 8 seconds. Inspect the map for `core.a(stm32l4_iwdg.c.o)` on both MCU families with automatic monitoring enabled. Compare the automatic and default firmware sizes.
 
 ### WDT-02 · Driver boundaries and clock · P0 · CI
 
@@ -156,7 +157,7 @@ At 4 seconds send `F`. Explicit refreshes every 2 seconds must let an 8-second o
 
 ### WDT-07 · System workload and restoration · P0 · Bench
 
-1. For application qualification use a separately approved board configuration and disposable media. Measure the longest loop during boot, idle clock changes, audio, SD retries and USB traffic. Exercise intended sleep modes. Reject unexpected resets. A long blocking operation may require a longer interval or explicit servicing at progress checkpoints.
+1. For application qualification use a separately approved board configuration and disposable media. Measure the longest loop during boot, idle clock changes, audio, SD retries and USB traffic. Compare the normal ProffieOS loop without manual feeds with an intentional long sleep such as the `shutdown` command. Record wake reason and uptime with the watchdog disabled and enabled. A watchdog reset during intended sleep fails that configuration. Choose a longer timeout or leave monitoring disabled if sleep can exceed the interval. Use explicit servicing only at real progress checkpoints.
 2. After bench testing, verify the 1200-baud DFU path, restore the original firmware, read the full flash again and compare it byte for byte including reserved pages. Confirm USB reconnects, version and user settings match, and the blade is off. Report restoration separately if the application workload was skipped.
 
 ## Host and hardware procedures

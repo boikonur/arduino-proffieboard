@@ -53,7 +53,7 @@ The local Windows matrix used Arduino CLI 1.2.0, xPack ARM GCC 15.2.1-1.1 and Pr
 
 ## USB and Wire follow-up
 
-The [Wire change](https://github.com/boikonur/arduino-proffieboard/commit/63f77ea) and [USB change](https://github.com/boikonur/arduino-proffieboard/commit/45e276b) include both packaged MCU archives. Seven of the 54 members in each archive changed. Revert the corresponding sources and packaged objects together if a regression occurs.
+The [Wire change](https://github.com/boikonur/arduino-proffieboard/commit/63f77ea) and [USB change](https://github.com/boikonur/arduino-proffieboard/commit/45e276b) included both packaged MCU archives. Seven of the 54 members in each archive changed. These observations refer to the earlier packaging.
 
 | Case | Reproduced at 1291763 | Corrected behavior and evidence |
 | --- | --- | --- |
@@ -86,14 +86,44 @@ HW-02 and HW-05 remain partial. The host did not suspend during a 12-second clos
 
 The suspend ordering follows [ST RM0394, USB suspend and resume](https://www.st.com/resource/en/reference_manual/rm0394-stm32l41xxx42xxx43xxx44xxx45xxx46xxx-advanced-armbased-32bit-mcus-stmicroelectronics.pdf#page=1555). ST also describes the [resume state guard](https://github.com/STMicroelectronics/stm32-mw-usb-device/blob/master/Release_Notes.html).
 
+## Moving firmware inputs to source
+
+The five precompiled inputs below were present at [b0340f0](https://github.com/boikonur/arduino-proffieboard/tree/b0340f0/system).
+The compiler identification comes from the objects' `.comment` sections. The LTO counts
+refer to objects with `.gnu.lto_` sections.
+
+| Former input under `system/` | Bytes | GCC | Objects containing LTO |
+| --- | ---: | --- | ---: |
+| `STM32L4xx/Lib/libstm32l433.a` | 2,084,202 | 15.2.1 | 52 of 54 |
+| `STM32L4xx/Lib/libstm32l452.a` | 2,088,746 | 15.2.1 | 52 of 54 |
+| `STM32L4xx/Lib/boot_stm32l433.o` | 17,572 | 15.2.1 | 1 of 1 |
+| `STM32L4xx/Lib/boot_stm32l452.o` | 17,636 | 15.2.1 | 1 of 1 |
+| `CMSIS/Lib/libarm_cortexM4lf_math.a` | 3,144,804 | 4.9.3 | 0 of 272 |
+
+With GCC 14.2.1 the old V3 Smoke link failed on `libstm32l452.a` because its LTO stream
+was version 15.1 and the compiler expected 14.0. Arduino now [compiles the firmware sources](TECHNICAL.md#editing-a-driver)
+with the active compiler. The [CMSIS-DSP import](system/CMSIS/README.md) preserves all 385
+exported names from the previous math archive.
+
+In the Windows PKG-03 incremental check, changing only a disposable copy of
+`stm32l4_iwdg.c` changed the observed automatic watchdog setup from 8000 to 4000 ms in
+emulation. Restoring the file restored the original 8000 ms trace and identical DFU hash.
+
+On Windows, Arduino CLI 1.2.0 with each of xPack GCC 14.2.1 and 15.2.1 produced 25
+valid images and three required EEPROM overlap rejections. All enabled watchdog maps
+selected the C driver. V3 ProffieOS 8.10 with the sample configuration and an 8-second
+watchdog used 144 extra flash bytes and unchanged static RAM with both compilers.
+The GCC 15 Smoke boot stubs matched the earlier V1, V2 and V3 images byte for byte.
+The [V3 hardware results](tests/WATCHDOG_V3.md) predate the change to source builds.
+
 ## Next work in order
 
 | Priority and owner | Next change or investigation | Acceptance and rollback |
 | --- | --- | --- |
 | P0 · host tools | Check the native bundled tool's actual listing on every host and MCU family. The launchers reject unknown layouts and older V3 stubs using the L433 stack. Rebuild the full image with this fork. | Run HOST-01 against recorded listings before HW-02. Stop on unknown geometry or unclear identity. Independently identify V1 and V2. A matching layout cannot detect a same-size substitute or a device swap after the scan. |
 | P0 · USB bench | Verify suspend on an enumerated host, then physical removal during queued transfers. Compare throughput, interrupt latency and callbacks on both MCU families. | Run HW-02 and IO-12 through IO-14. Require recovery without a power cycle, no cross-session bytes and one release for every accepted buffer. Check audio timing under sustained writes. |
-| P0 · storage and bench | Characterize SD timings with real cards and both bus speeds. The new 1,024-poll limit applies only after the final FIFO burst. Earlier waits still depend on controller timeout flags. | Run HW-04 with measured clocks, latency and independent hashes. Model missing flags before changing additional waits. Revert the affected driver and both archives together on a throughput or correctness regression. |
+| P0 · storage and bench | Characterize SD timings with real cards and both bus speeds. The new 1,024-poll limit applies only after the final FIFO burst. Earlier waits still depend on controller timeout flags. | Run HW-04 with measured clocks, latency and independent hashes. Model missing flags before changing additional waits. On a regression revert the driver and rebuild the affected boards. |
 | P1 · peripherals | Confirm the Wire boundary with a second controller and bus capture. Review unused timer ownership and SAI shutdown if external clocks stop. | Run IO-15 and HW-05. Check overflow status in the callback and ensure a clean next message. |
 | P1 · packaging | Compare the two hosted reports. Rebuild a release archive in a clean environment, reconcile the source version and package index, and verify checksum, installed tools and board discovery. Check the 32-bit Linux helper and Intel macOS binaries on supported hosts. | Run PKG-01 through PKG-03 on the distribution itself. A source build cannot certify the release archive. Keep the previous package available until the candidate passes. |
 
-Use focused topic branches off the current development tip. Review upstream changes against the supported board list before integrating them. Keep source and affected library members in the same commit, record evidence, then fast-forward the development branch. Keep release tags, the default branch and the board index separate from that process.
+Use focused topic branches off the current development tip. Review upstream changes against the supported board list before integrating them. Commit source and tests, record evidence, then fast-forward the development branch. Keep release tags, the default branch and the board index separate from that process.

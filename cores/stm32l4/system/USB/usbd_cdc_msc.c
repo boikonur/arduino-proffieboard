@@ -665,6 +665,7 @@ static uint8_t  USBD_CDC_MSC_Setup (USBD_HandleTypeDef *pdev,
 	  return (USBD_CDC_Setup(pdev, req));
 	}
     
+      /* Fall through */
     case USB_REQ_RECIPIENT_ENDPOINT:
       if ((req->wIndex == HID_EPIN_ADDR) || (req->wIndex == HID_EPOUT_ADDR))
 	{

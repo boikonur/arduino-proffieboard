@@ -1,6 +1,7 @@
 """Compile this checkout in an isolated sketchbook. Never upload a sketch."""
 import argparse
 import csv
+from hashlib import sha256
 import os
 from pathlib import Path
 import shutil
@@ -17,7 +18,28 @@ BOARDS = {1: 'Proffieboard-L433CC', 2: 'ProffieboardV2-L433CC', 3: 'Proffieboard
 WATCHDOG = {'off': 0, '4s': 4000, '8s': 8000, '16s': 16000, '32s': 32000}
 
 
+def check_dsp_sources():
+    """Verify the upstream import and ensure every source is built exactly once."""
+    root = ROOT / 'system/CMSIS/DSP'
+    files = sorted(p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file())
+    digest = sha256()
+    for name in files:
+        digest.update(name.encode() + b'\0' + sha256((root / name).read_bytes()).digest())
+    # See system/CMSIS/README.md for the upstream commit and refresh procedure.
+    expected = 'c8834988f7a8421472945505a683d60f4759321ff404426e69eebad1eea4ab50'
+    assert digest.hexdigest() == expected, f'Unexpected CMSIS-DSP source digest: {digest.hexdigest()}'
+    wrappers = ROOT / 'cores/stm32l4/dsp'
+    prefix = '#include "../../../system/CMSIS/DSP/'
+    includes = [line.removeprefix(prefix).removesuffix('"') for p in wrappers.iterdir() if p.suffix in ('.c', '.S')
+                for line in p.read_text().splitlines() if line.startswith(prefix)]
+    assert sorted(includes) == files, 'Check CMSIS-DSP source groups for missing or duplicate files'
+
+
 def check_board_package():
+    check_dsp_sources()
+    for folder in ('cores', 'variants', 'system', 'libraries'):
+        binaries = [p for p in (ROOT / folder).rglob('*') if p.suffix.lower() in ('.a', '.o', '.obj', '.lib')]
+        assert not binaries, f'Unexpected precompiled firmware inputs: {binaries}'
     properties = dict(line.split('=', 1) for line in (ROOT / 'boards.txt').read_text().splitlines()
                       if '=' in line and not line.startswith('#'))
     models = {key.split('.')[0] for key in properties if key.endswith('.name')}
@@ -46,11 +68,7 @@ def boundaries(gcc, out, board):
     script, = (ROOT / 'variants' / variant / 'linker_scripts').glob('*.ld')
     cc = gcc / 'bin' / 'arm-none-eabi-gcc'
     flags = [cc, '-mcpu=cortex-m4', '-mthumb', '-nostdlib']
-    # The script requests this file by name. Stub it to isolate linker arithmetic.
-    boot = 'boot_stm32l452.o' if board == 3 else 'boot_stm32l433.o'
-    subprocess.run([*flags, '-x', 'assembler', '-c', '-', '-o', boot],
-                   cwd=out, input=b'', check=True)
-    cmd = [*flags, '-T', script, '-L.', '-x', 'assembler', '-', '-o', 'boundary.elf']
+    cmd = [*flags, '-T', script, '-x', 'assembler', '-', '-o', 'boundary.elf']
     # Fill SRAM1 including the stack. Only an ordinary sketch can use the
     # contiguous alias for one more byte when the dedicated bank is empty.
     general = (128 if board == 3 else 48) * 1024
@@ -99,7 +117,7 @@ def boundaries(gcc, out, board):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--gcc', required=True, type=Path, help='xPack Arm GCC 15.2.1 root')
+    parser.add_argument('--gcc', required=True, type=Path, help='xPack Arm GCC root')
     parser.add_argument('--cli', default='arduino-cli')
     parser.add_argument('--config', type=Path, help='CLI configuration with builtin Arduino tools')
     parser.add_argument('--proffieos', type=Path, help='Optional configured ProffieOS sketch folder')
@@ -125,7 +143,7 @@ def main():
             shutil.copytree(ROOT / name, platform / name)
         env = dict(os.environ, ARDUINO_DIRECTORIES_USER=tmp)
         writer = csv.writer(report)
-        writer.writerow(['Board', 'Sketch', 'Overrides', 'Result', 'DFU_payload_B', 'Static_RAM_B'])
+        writer.writerow(['Board', 'Sketch', 'Overrides', 'Result', 'DFU_payload_B', 'Static_RAM_B', 'DFU_SHA256'])
         for board, model in BOARDS.items():
             tmpdir = Path(tmp) / f'link{board}'
             tmpdir.mkdir()
@@ -156,7 +174,7 @@ def main():
                 flags = (['--build-property', 'compiler.cpp.extra_flags=-DTEST_LEGACY_SDSPI']
                          if opts == 'dosfs=sdspi' else [])
                 if name == 'Watchdog':
-                    # Preserve the C++ entry points for emulation. The system archive still uses LTO.
+                    # Preserve the C++ entry points for emulation. C drivers still use LTO.
                     flags = ['--build-property', 'compiler.cpp.extra_flags=-fno-lto']
                 result = subprocess.run([*cmd, *flags, '--fqbn', fqbn, '--build-path', folder, sketch],
                                         env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -166,7 +184,7 @@ def main():
                 assert not ('SRAM2' in log and 'not declared' in log), log[-1500:]
                 if name == 'LayoutCheck':
                     assert result.returncode and 'Firmware overlaps reserved EEPROM flash' in log, log[-1500:]
-                    writer.writerow([board, name, opts, 'Rejected overlap', '', ''])
+                    writer.writerow([board, name, opts, 'Rejected overlap', '', '', ''])
                 else:
                     assert not result.returncode, log[-2000:]
                     path = folder / f'{name}.ino.elf'
@@ -182,7 +200,7 @@ def main():
                                   if s.name in ('.data', '.bss', '.noinit', '.rodata2',
                                                 '.data2', '.bss2', '.noinit2', '.backup'))
                         assert len(dfu) - 16 == symbols(elf)['__FlashImageEnd'] - FLASH
-                    writer.writerow([board, name, opts, 'Passed', len(dfu) - 16, ram])
+                    writer.writerow([board, name, opts, 'Passed', len(dfu) - 16, ram, sha256(dfu).hexdigest()])
                 report.flush()
                 print(key, 'passed', flush=True)
 

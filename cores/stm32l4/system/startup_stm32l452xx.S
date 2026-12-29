@@ -26,6 +26,7 @@
  * WITH THE SOFTWARE.
  */
 
+#if defined(STM32L452xx)
         .arch armv7-m
         .syntax unified
 
@@ -328,3 +329,4 @@ Default_Handler:
         def_irq_handler CRS_IRQHandler
         def_irq_handler I2C4_EV_IRQHandler
         def_irq_handler I2C4_ER_IRQHandler
+#endif /* STM32L452xx */
