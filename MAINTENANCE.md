@@ -116,13 +116,39 @@ watchdog used 144 extra flash bytes and unchanged static RAM with both compilers
 The GCC 15 Smoke boot stubs matched the earlier V1, V2 and V3 images byte for byte.
 The [V3 hardware results](tests/WATCHDOG_V3.md) predate the change to source builds.
 
+## SD card reliability and performance
+
+[SD-05 through SD-09](tests/CASES.md#storage-fault-experiments) separate controller timing, card protocol, file integrity and throughput. Keep injected faults on simulated devices.
+
+* SDMMC now waits for the identification clocks after routing the pins, bounds command and FIFO waits and limits busy polling if the tick stops. The [ST initialization sequence](https://github.com/STMicroelectronics/stm32l4xx-hal-driver/blob/master/Src/stm32l4xx_hal_sd.c#L520-L531) specifies the initial clocks. The [RM0394 data timer](https://www.st.com/resource/en/reference_manual/rm0394-stm32l41xxx42xxx43xxx44xxx45xxx46xxx-advanced-armbased-32bit-mcus-stmicroelectronics.pdf#page=1486) only runs in selected states. The command polling limit uses the [command and response lengths](https://www.st.com/resource/en/reference_manual/rm0394-stm32l41xxx42xxx43xxx44xxx45xxx46xxx-advanced-armbased-32bit-mcus-stmicroelectronics.pdf#page=1448).
+* Preserve multi-block write errors across CMD12 and CMD13 because some status bits clear on read. See [SD Physical Layer 7.10, section 4.10.1](https://www.sdcard.org/cms/wp-content/themes/sdcard-org/dl.php?f=Part1_Physical_Layer_Simplified_Specification_Ver7.10.pdf#page=129). SPI initialization checks the idle, voltage and CRC negotiation results. Both transports reject wrapped erase ranges and compute timeouts using 64-bit arithmetic.
+* DOSFS reports exhausted metadata retries. A short write no longer extends EOF to the requested length. Spare clusters may remain allocated. A failed second FAT write still requires checking the card. File access respects read-only handles, fragmented chains and cache ownership. Short backward seeks reuse the current cluster.
+* Free-space scans stream the FAT through the existing cache. FAT16 and FAT32 count entries once per sector. FAT12 retains its packed-entry decoder. [Large volume reporting](TECHNICAL.md#sd-cards-and-file-io) follows the [Arduino ESP8266 info64 convention](https://github.com/esp8266/Arduino/blob/master/cores/esp8266/FS.h#L163-L171).
+
+### Evidence
+
+RAM-backed FAT12, FAT16 and FAT32 checks covered 336 deterministic cases and 15,000 mixed operations. Before the fix a failed mirror write could still report a successful 1,024-byte write. The same fault now reports zero accepted bytes and an error through close. In the fragmented-file test, 100 backward seek/read pairs in the same warm cluster went from 200, 200 and 300 extra device reads respectively to zero. Linked ARM checks with simulated hardware covered nine missing-flag paths, four busy-state stalls, 90 FIFO controls, 152 write-stop/status cases and startup on both transports.
+
+On one V3 running at 80 MHz with a FAT32 card and 8 KiB clusters, the 32 KiB raw read rate stayed within 0.1% of the baseline. The 512-byte prefetched raw read rate fell about 2% at 24 MHz and 3.5% at 48 MHz. Compare application latency before changing any defaults. The free-space scan previously took approximately 6.5 and 6.2 seconds respectively, estimated from device timestamps after removing two separately timed FAT reads.
+
+| V3 measurement | 24 MHz | 48 MHz |
+| --- | ---: | ---: |
+| Full free-space scan | 0.927 s | 0.683 s |
+| 32 KiB raw reads | 10.14 MiB/s | 18.65 MiB/s |
+| 16 KiB file reads, ordinary | 7.88 MiB/s | 11.82 MiB/s |
+| 16 KiB file reads, sequential | 10.93 MiB/s | 21.13 MiB/s |
+| 16 KiB file writes | 5.17 MiB/s | 6.50 MiB/s |
+| Longest individual write | 126.9 ms | 104.0 ms |
+
+Rates use time in I/O calls including final sync, excluding pattern generation and verification. Each mode passed a 16 MiB scratch write, remount, ten complete comparisons, boundary peeks and another full comparison before deletion. Both FAT checksums, root inventory and free count returned to their initial values. The configured clock and four-bit bus were read from the driver and peripheral. Electrical timing, a second card, real SPI hardware, audio and mass-storage handoff remain open under HW-04.
+
 ## Next work in order
 
 | Priority and owner | Next change or investigation | Acceptance and rollback |
 | --- | --- | --- |
 | P0 · host tools | Check the native bundled tool's actual listing on every host and MCU family. The launchers reject unknown layouts and older V3 stubs using the L433 stack. Rebuild the full image with this fork. | Run HOST-01 against recorded listings before HW-02. Stop on unknown geometry or unclear identity. Independently identify V1 and V2. A matching layout cannot detect a same-size substitute or a device swap after the scan. |
 | P0 · USB bench | Verify suspend on an enumerated host, then physical removal during queued transfers. Compare throughput, interrupt latency and callbacks on both MCU families. | Run HW-02 and IO-12 through IO-14. Require recovery without a power cycle, no cross-session bytes and one release for every accepted buffer. Check audio timing under sustained writes. |
-| P0 · storage and bench | Characterize SD timings with real cards and both bus speeds. The new 1,024-poll limit applies only after the final FIFO burst. Earlier waits still depend on controller timeout flags. | Run HW-04 with measured clocks, latency and independent hashes. Model missing flags before changing additional waits. On a regression revert the driver and rebuild the affected boards. |
+| P0 · storage and bench | Repeat SD-09 with another card and on V1/V2 SPI. Check the effect of write stalls above 100 ms on playback and compare small sequential reads. | Finish HW-04 with a bus capture, audio and safe USB handoff. Preserve the previous build and a checked media image for rollback. |
 | P1 · peripherals | Confirm the Wire boundary with a second controller and bus capture. Review unused timer ownership and SAI shutdown if external clocks stop. | Run IO-15 and HW-05. Check overflow status in the callback and ensure a clean next message. |
 | P1 · packaging | Compare the two hosted reports. Rebuild a release archive in a clean environment, reconcile the source version and package index, and verify checksum, installed tools and board discovery. Check the 32-bit Linux helper and Intel macOS binaries on supported hosts. | Run PKG-01 through PKG-03 on the distribution itself. A source build cannot certify the release archive. Keep the previous package available until the candidate passes. |
 

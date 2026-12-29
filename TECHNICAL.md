@@ -88,6 +88,28 @@ A longer message returns the first 32 bytes and status 4. Extra bytes are draine
 still be acknowledged on the bus. The next address match clears the status.
 See [IO-12 through IO-15](tests/CASES.md) for reproduction and expected behavior.
 
+## SD cards and file I/O
+
+Use `FSInfo64 space;` and check `DOSFS.info64(space)` before reading
+`space.totalBytes` or `space.usedBytes`. The original `FSInfo` layout is
+unchanged. On this 32-bit target `DOSFS.info(space32)` returns false and leaves
+the destination unchanged if either byte count exceeds 4,294,967,295.
+A capacity query can scan the whole FAT. Keep it out of the audio loop.
+
+For a file read from start to finish, `DOSFS.open(path, "rS")` requests
+sequential read-ahead. For random access use `"r"`. Time the actual workload
+before switching interleaved audio streams. Check the returned byte count
+on each operation. A closed file returns zero bytes from a buffered read.
+`available()` stops at INT_MAX and returns zero at or past EOF.
+
+After writing, check the byte count, call `flush()` and `close()`, then check
+`getWriteError()` on the same File. A fault can surface when a delayed write
+finishes. A failed operation may have changed the card. Preserve the media
+and check it offline if metadata writes fail. FAT copies are updated separately.
+
+See [the storage cases](tests/CASES.md#storage-fault-experiments) for
+fault injection on simulated media and the physical throughput procedure.
+
 ## Editing a driver
 
 Edit the C file in [cores/stm32l4/system](cores/stm32l4/system), such as

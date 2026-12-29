@@ -68,6 +68,43 @@ Request two blocks at LBA 10 from a marked 1024-byte buffer. Force the multi-blo
 
 Run an acknowledged CMD24 with 128 FIFO words and successful block completion. Then inject TX underrun at word 64 alone, with FIFO-ready, and at final completion. Keep command responses healthy. Expect success for the control. Persistent faults must exhaust the configured retries and report a write error. Check that the driver clears the fault and a new healthy write completes. Save the command and FIFO trace.
 
+### SD-05 · Startup, missing flags and busy cards · P0 · Review
+
+1. On V3 trace the initial pin routing, identification clock, delay and CMD0. At 400 kHz allow at least 74 clocks **after** CK and CMD reach the card. On V1/V2 supply a valid CMD8 echo, then the legacy idle plus illegal-command reply. Both should mount. Repeat with no response, a corrupt echo, a failed CMD0 and a failed CMD59 with CRC enabled. Reject each bad initialization before reading CID.
+2. On V3 suppress command sent, command complete, FIFO-ready, last-block or transmit-idle separately. Repeat with a running tick, a tick crossing the low-word wrap and a frozen tick. Hold ACMD41 in idle and CMD13 in programming during recovery, sync and erase. Require bounded failure without reading empty FIFO words or writing into a full FIFO. Delay readiness by 31, 32, 33 and 513 polls to check the fast and slow paths. Save the instruction limits, result and words transferred.
+3. On each transport pass zero blocks to read, write and erase. Expect success without locking or touching the card or buffer. Model an erase ending exactly at sector 0xFFFFFFFF, then one ending beyond it. Expect the first to preserve the final address and the second to fail before any command. Multiply 131,072 units by 63,000 ms and divide by 1,024. Expect 8,064,000 ms before offsets. Use simulated commands only.
+
+### SD-06 · Write completion · P0 · Review
+
+Return a write error only in CMD12, then a clean CMD13. Repeat with the error only in CMD13 and with both clean. Exercise immediate and deferred sync, including a failure to obtain status. The writer must observe the first error even if the status bit clears on read. A failed stop must not cause another status retry in the same lock. Record stop count, state and caller status.
+
+### SD-07 · Shared caches and failed writes · P0 · Review
+
+Use separate RAM-backed FAT12, FAT16 and FAT32 volumes. Save the directory, both FATs and file contents before each fault.
+
+| Procedure | Expected result |
+| --- | --- |
+| Alternate cluster allocations between two files containing different byte patterns. Access bytes immediately before, at and after each cluster boundary with getc and putc while the other file occupies the shared cache. | Each byte follows its own chain. The other file and any guard sectors stay unchanged. |
+| Try setting EOF or reserving clusters through a read-only handle. Exercise the same operations on a writable control. | Read-only attempts fail without changing length, allocation or contents. The writable control succeeds. |
+| Fail a dirty eviction from a second handle. Then return a late error after partially replacing a cached sector. | The original writer sees the error. A later read cannot reuse corrupted bytes under the previous sector number. |
+| Inject one through four consecutive drive errors separately on each FAT copy with three retries configured. Repeat with removal and invalid-sector errors. | A transient drive fault recovers. Exhaustion leaves an error and dirty metadata. A mirror failure can leave divergent copies. Never report success or publish a stale read. |
+| Append 1,024 bytes to a 512-byte file. Force zero or partial acceptance, close and remount. Repeat for an overwrite, seek beyond EOF and later append. | The error remains visible. Zero accepted bytes leave the original length. Accepted bytes can extend the length only to their actual end. Check contents and remaining chain independently. |
+
+### SD-08 · Capacity and stream behavior · P1 · Review
+
+1. Independently count the free entries in each RAM image. Test a FAT ending on a complete sector and one with unused tail entries, a packed FAT12 boundary, FAT32 reserved high bits and a dirty cached entry. Compare with `f_getfreespace`. Include totals and used counts above 4 GiB. Expect `info64` to match, and `info` to fail without changing its destination on overflow.
+2. Fail a scan read, final sync and both together. Require an error, unchanged output and a cleared scan flag. A subsequent ordinary metadata lookup must not request prefetch. Compare the number of sectors fetched to the occupied portion of the FAT.
+3. In a fragmented file, warm the current cluster and peek the same byte 100 times. Check the returned byte and unchanged position. Expect no additional device reads within that cluster. Cross back one cluster and verify the preceding byte. Check EOF, closed handles, positions past the end, counts above INT_MAX, and write, flush and close errors through Arduino File.
+
+### SD-09 · Reproducible card measurements · P1 · Bench
+
+Use HW-04 media and record the board, host, CPU speed, bus width, driver mode and card layout. Disable USB mass storage during file access. Save the root inventory, FAT checksums and free space. Reject any pre-existing scratch name. Never use raw writes for this case.
+
+1. Remount at each speed. Measure two free-space scans and compare counts. Time the same read-only extent using 512-byte, 4 KiB and 32 KiB requests. Record ordinary and sequential modes separately. Hash each extent and repeat within the same media session.
+2. Generate 16 MiB of little-endian 32-bit words. For zero-based word index `i`, use `(0x53543541u + i * 2654435761u) ^ (i >> 3)` with 32-bit arithmetic. Independently calculate CRC-32 on the host. Write a new file in 16 KiB requests, flush, close and remount. Expect the allocation to increase by 16 MiB on an 8 KiB cluster volume.
+3. Alternate five ordinary and five sequential full reads. Compare every word, byte count and CRC (4,108,338,433). Repeat the first MiB in 512-byte requests (CRC 1,072,009,215). Check repeated peeks and seeks at sector, cluster and EOF boundaries. Record maximum request latency including any card stalls, sync time, total time in I/O calls and elapsed wall time.
+4. Verify the entire scratch file again before deleting it. Remount and require matching original FAT checksums, directory inventory, free space and absent scratch name. Stop on any discrepancy. Repeat at the other speed. Complete HW-04 separately for electrical timing, other media, USB handoff and playback.
+
 ## Arduino interfaces
 
 | ID and priority | Setup and procedure | Expected observation |
