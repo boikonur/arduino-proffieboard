@@ -1,0 +1,10 @@
+#include "dsp_config.h"
+
+#include "../../../system/CMSIS/DSP/FastMathFunctions/arm_cos_f32.c"
+#include "../../../system/CMSIS/DSP/FastMathFunctions/arm_cos_q15.c"
+#include "../../../system/CMSIS/DSP/FastMathFunctions/arm_cos_q31.c"
+#include "../../../system/CMSIS/DSP/FastMathFunctions/arm_sin_f32.c"
+#include "../../../system/CMSIS/DSP/FastMathFunctions/arm_sin_q15.c"
+#include "../../../system/CMSIS/DSP/FastMathFunctions/arm_sin_q31.c"
+#include "../../../system/CMSIS/DSP/FastMathFunctions/arm_sqrt_q15.c"
+#include "../../../system/CMSIS/DSP/FastMathFunctions/arm_sqrt_q31.c"

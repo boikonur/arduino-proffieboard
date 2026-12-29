@@ -72,7 +72,7 @@ void stm32l4_usbd_dap_initialize(uint16_t pin_swclk, uint16_t pin_swdio)
 
 static void stm32l4_usbd_dap_routine(void)
 {
-    uint32_t rx_read, rx_index, rx_queue, tx_write, tx_index, status;
+    uint32_t rx_read, rx_index, rx_queue, tx_write, tx_index;
 
     rx_read = stm32l4_usbd_dap_device.rx_read;
     tx_write = stm32l4_usbd_dap_device.tx_write;
@@ -116,9 +116,7 @@ static void stm32l4_usbd_dap_routine(void)
 
 	memset(&stm32l4_usbd_dap_device.tx_data[tx_index][0], 0, DAP_PACKET_SIZE);
 
-	status = DAP_ExecuteCommand(&stm32l4_usbd_dap_device.rx_data[rx_index][0], &stm32l4_usbd_dap_device.tx_data[tx_index][0]);
-
-	// stm32l4_usbd_dap_device.tx_size[tx_index] = status & 0xffff; 
+	(void)DAP_ExecuteCommand(&stm32l4_usbd_dap_device.rx_data[rx_index][0], &stm32l4_usbd_dap_device.tx_data[tx_index][0]);
 
 	stm32l4_usbd_dap_device.tx_size[tx_index] = DAP_PACKET_SIZE;
 

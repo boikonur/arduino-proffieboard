@@ -1,0 +1,7 @@
+# Arduino firmware build products
+*.o
+*.a
+*.elf
+*.map
+*.dfu
+*.iap

@@ -3,9 +3,9 @@ drivers/windows/*.inf -text whitespace=cr-at-eol
 system/CMSIS/Device/ST/STM32L4xx/Include/*.h -text whitespace=cr-at-eol
 
 # Keep the existing line endings of the ST USB sources.
-system/STM32L4xx/Source/USB/Core/Src/usbd_core.c -text whitespace=cr-at-eol
-system/STM32L4xx/Source/USB/HAL/Src/stm32l4xx_hal_pcd.c -text whitespace=cr-at-eol
-system/STM32L4xx/Source/USB/HAL/Src/stm32l4xx_ll_usb.c -text whitespace=cr-at-eol
+cores/stm32l4/system/USB/Core/Src/usbd_core.c -text whitespace=cr-at-eol
+cores/stm32l4/system/USB/HAL/Src/stm32l4xx_hal_pcd.c -text whitespace=cr-at-eol
+cores/stm32l4/system/USB/HAL/Src/stm32l4xx_ll_usb.c -text whitespace=cr-at-eol
 
 # Import the upstream CMSIS-DSP files verbatim, including their license headers.
 system/CMSIS/DSP/** -text -whitespace linguist-vendored

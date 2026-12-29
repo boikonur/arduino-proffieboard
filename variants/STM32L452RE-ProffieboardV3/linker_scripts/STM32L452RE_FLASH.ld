@@ -67,6 +67,8 @@ MEMORY
    SRAM2 (rwx) : ORIGIN = 0x10000000, LENGTH = 32K
 }
 
+/* Pull the board-selected startup and reset stub from the source-built core. */
+EXTERN(__isr_vector vectors_stm32l4xx)
 ENTRY(Reset_Handler)
 
 SECTIONS
@@ -75,8 +77,6 @@ SECTIONS
    {
        KEEP(*(.boot_isr_vector))
        KEEP(*(.bootcode .bootcode*))
-       KEEP(boot_stm32l452.o(.text .text*))
-       KEEP(boot_stm32l452.o(.rodata .rodata*))
        KEEP(*(.iap_prefix));
        . = 1024;
    } > FLASH
