@@ -186,6 +186,14 @@ bool stm32l4_sdmmc_high_speed_selected(const uint8_t *response, uint32_t count)
            stm32l4_sdmmc_slice(response, 512, 376, 4) == 1;
 }
 
+/* For write and erase completion, the same CMD13 reply must indicate
+ * transfer state and readiness. Only error bits accumulate across polls. */
+static inline bool stm32l4_sdmmc_ready_for_data(uint32_t r1)
+{
+    return (r1 & (SD_R1_CURRENT_STATE_MASK | SD_R1_READY_FOR_DATA)) ==
+           (SD_R1_CURRENT_STATE_TRAN | SD_R1_READY_FOR_DATA);
+}
+
 static bool stm32l4_sdmmc_detect(stm32l4_sdmmc_t *sdmmc);
 static void stm32l4_sdmmc_select(stm32l4_sdmmc_t *sdmmc);
 static void stm32l4_sdmmc_deselect(stm32l4_sdmmc_t *sdmmc);
@@ -878,9 +886,10 @@ static int stm32l4_sdmmc_transmit(stm32l4_sdmmc_t *sdmmc, const uint8_t *data, u
 		
 		if (status == F_NO_ERROR)
 		{
-		    response |= SDMMC1->RESP1;
+		    uint32_t r1 = SDMMC1->RESP1;
+		    response |= r1 & SD_R1_CURRENT_ERROR_MASK;
 
-		    if ((SDMMC1->RESP1 & SD_R1_CURRENT_STATE_MASK) != SD_R1_CURRENT_STATE_PRG)
+		    if (stm32l4_sdmmc_ready_for_data(r1))
 		    {
 			SDMMC1->DCTRL = 0;
 			SDMMC1->ICR = STM32L4_SDMMC_CLEAR_DATA;
@@ -1023,9 +1032,10 @@ static int stm32l4_sdmmc_write_sync(stm32l4_sdmmc_t *sdmmc, uint32_t response)
 	
 	if (status == F_NO_ERROR)
 	{
-	    response |= SDMMC1->RESP1;
-		    
-	    if ((SDMMC1->RESP1 & SD_R1_CURRENT_STATE_MASK) != SD_R1_CURRENT_STATE_PRG)
+	    uint32_t r1 = SDMMC1->RESP1;
+	    response |= r1 & SD_R1_CURRENT_ERROR_MASK;
+
+	    if (stm32l4_sdmmc_ready_for_data(r1))
 	    {
 		uint32_t sdmmc_sta = stm32l4_sdmmc_wait(SDMMC_STA_TXACT | STM32L4_SDMMC_TX_ERRORS, SDMMC_STA_TXACT, STM32L4_SDMMC_WRITE_WAIT_MS);
 		SDMMC1->DCTRL = 0;
@@ -1692,9 +1702,10 @@ static int stm32l4_sdmmc_erase(void *context, uint32_t address, uint32_t length)
 		
 			    if (status == F_NO_ERROR)
 			    {
-				response |= SDMMC1->RESP1;
-			    
-				if ((SDMMC1->RESP1 & SD_R1_CURRENT_STATE_MASK) != SD_R1_CURRENT_STATE_PRG)
+				uint32_t r1 = SDMMC1->RESP1;
+				response |= r1 & SD_R1_CURRENT_ERROR_MASK;
+
+				if (stm32l4_sdmmc_ready_for_data(r1))
 				{
 				    break;
 				}
