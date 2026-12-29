@@ -394,11 +394,11 @@ void TwoWire::EventCallback(uint32_t events)
 	    if(_receiveCallback) {
 		(*_receiveCallback)(_rx_write);
 	    }
-      
-	    stm32l4_i2c_service(_i2c, &_rx_data[0], BUFFER_LENGTH);
 	}
-    
-	if (events & I2C_EVENT_RECEIVE_REQUEST) {
+
+	// Arm the single Wire buffer only at the address match. Decline
+	// mid-message refills so the first BUFFER_LENGTH bytes stay intact.
+	if ((events & I2C_EVENT_RECEIVE_REQUEST) && !stm32l4_i2c_count(_i2c)) {
 	    stm32l4_i2c_service(_i2c, &_rx_data[0], BUFFER_LENGTH);
 	}
     
@@ -406,9 +406,16 @@ void TwoWire::EventCallback(uint32_t events)
 	    _tx_write = 0;
 
 	    if(_requestCallback) {
+		_tx_active = true;
 		(*_requestCallback)();
+		_tx_active = false;
 	    }
-      
+
+	    // The peripheral loads the first byte as soon as we return.
+	    if (!_tx_write) {
+		_tx_data[_tx_write++] = 0;
+	    }
+
 	    stm32l4_i2c_service(_i2c, &_tx_data[0], _tx_write);
 	}
     } else {
