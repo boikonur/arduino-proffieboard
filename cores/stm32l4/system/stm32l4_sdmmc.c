@@ -1609,11 +1609,39 @@ static int stm32l4_sdmmc_release(void *context)
     return status;
 }
 
+/* Return the last physical LBA, including 0xffffffff for 2 TiB SDXC.
+ * Use the card CSD after lock/reset, never the end of a partition. */
+static uint32_t stm32l4_sdmmc_last_block(const stm32l4_sdmmc_t *sdmmc)
+{
+    uint32_t size, shift;
+
+    if ((sdmmc->CSD[0] & 0xc0) == 0)
+    {
+        /* SDSC uses variable native block sizes. */
+        uint32_t read_bl_len = stm32l4_sdmmc_slice(sdmmc->CSD, 128, 80, 4);
+        uint32_t mult = stm32l4_sdmmc_slice(sdmmc->CSD, 128, 47, 3);
+
+        if ((read_bl_len < 9) || (read_bl_len > 11))
+        {
+            return UINT32_MAX;
+        }
+        size = stm32l4_sdmmc_slice(sdmmc->CSD, 128, 62, 12);
+        shift = mult + 2 + read_bl_len - 9;
+    }
+    else
+    {
+        /* SDHC and SDXC express capacity in 512 KiB units. */
+        size = stm32l4_sdmmc_slice(sdmmc->CSD, 128, 48, 22);
+        shift = 10;
+    }
+
+    return ((size + 1) << shift) - 1;
+}
+
 static int stm32l4_sdmmc_info(void *context, uint8_t *p_media, uint8_t *p_write_protected, uint32_t *p_block_count, uint32_t *p_au_size, uint32_t *p_serial)
 {
     stm32l4_sdmmc_t *sdmmc = (stm32l4_sdmmc_t*)context;
     int status = F_NO_ERROR;
-    uint32_t c_size, c_size_mult, read_bl_len;
 
     status = stm32l4_sdmmc_lock(sdmmc, STM32L4_SDMMC_STATE_READY, 0, NULL);
 
@@ -1630,24 +1658,7 @@ static int stm32l4_sdmmc_info(void *context, uint8_t *p_media, uint8_t *p_write_
 	    *p_write_protected = true;
 	}
 	
-	if ((sdmmc->CSD[0] & 0xc0) == 0)
-	{
-	    /* SDSC */
-	    
-	    read_bl_len = stm32l4_sdmmc_slice(sdmmc->CSD, 128, 80, 4);
-	    c_size = stm32l4_sdmmc_slice(sdmmc->CSD, 128, 62, 12);
-	    c_size_mult = stm32l4_sdmmc_slice(sdmmc->CSD, 128, 47, 3);
-	    
-	    *p_block_count = ((c_size + 1) << (c_size_mult + 2)) << (read_bl_len - 9);
-	}
-	else
-	{
-	    /* SDHC */
-
-	    c_size = stm32l4_sdmmc_slice(sdmmc->CSD, 128, 48, 22);
-
-	    *p_block_count = (c_size + 1) << (19 - 9);
-	}
+	*p_block_count = stm32l4_sdmmc_last_block(sdmmc) + 1;
 
 	*p_au_size = sdmmc->au_size;
 
@@ -1965,190 +1976,218 @@ static int stm32l4_sdmmc_read(void *context, uint32_t address, uint8_t *data, ui
     return status;
 }
 
-static int stm32l4_sdmmc_write(void *context, uint32_t address, const uint8_t *data, uint32_t length, volatile uint8_t *p_status)
+static int stm32l4_sdmmc_write_single(stm32l4_sdmmc_t *sdmmc, uint32_t address, const uint8_t *data)
 {
-    stm32l4_sdmmc_t *sdmmc = (stm32l4_sdmmc_t*)context;
+    int status;
+    bool check;
+#if (DOSFS_CONFIG_SDCARD_CRC == 1) && (DOSFS_CONFIG_SDCARD_DATA_RETRIES != 0)
+    unsigned int retries = DOSFS_CONFIG_SDCARD_DATA_RETRIES;
+#endif
+
+    sdmmc->p_status = NULL;
+    for (;;)
+    {
+        status = stm32l4_sdmmc_command(sdmmc, SD_CMD_WRITE_SINGLE_BLOCK, (address << sdmmc->shift), SD_WAIT_RESPONSE_SHORT);
+        if (status != F_NO_ERROR)
+        {
+            return status;
+        }
+        status = stm32l4_sdmmc_transmit(sdmmc, data, DOSFS_BLK_SIZE, &check, true);
+        if (status != F_NO_ERROR)
+        {
+            return status;
+        }
+        if (!check)
+        {
+            STM32L4_SDMMC_STATISTICS_COUNT(sdcard_write_single);
+            return stm32l4_sdmmc_write_sync(sdmmc, 0);
+        }
+#if (DOSFS_CONFIG_SDCARD_CRC == 1) && (DOSFS_CONFIG_SDCARD_DATA_RETRIES != 0)
+        if (retries)
+        {
+            STM32L4_SDMMC_STATISTICS_COUNT(sdcard_transmit_retry);
+            retries--;
+            continue;
+        }
+#endif
+        STM32L4_SDMMC_STATISTICS_COUNT(sdcard_transmit_fail);
+        return F_ERR_WRITE;
+    }
+}
+
+static int stm32l4_sdmmc_write_multiple(stm32l4_sdmmc_t *sdmmc, uint32_t address, const uint8_t *data, uint32_t length)
+{
     int status = F_NO_ERROR;
     bool check;
 #if (DOSFS_CONFIG_SDCARD_CRC == 1) && (DOSFS_CONFIG_SDCARD_DATA_RETRIES != 0)
     unsigned int retries = DOSFS_CONFIG_SDCARD_DATA_RETRIES;
-#endif /* (DOSFS_CONFIG_SDCARD_CRC == 1) && (DOSFS_CONFIG_SDCARD_DATA_RETRIES != 0) */
+#endif
+
+    do
+    {
+        if (sdmmc->state != STM32L4_SDMMC_STATE_WRITE_MULTIPLE)
+        {
+            status = stm32l4_sdmmc_command(sdmmc, SD_CMD_WRITE_MULTIPLE_BLOCK, (address << sdmmc->shift), SD_WAIT_RESPONSE_SHORT);
+
+            if (status == F_NO_ERROR)
+            {
+                sdmmc->state = STM32L4_SDMMC_STATE_WRITE_MULTIPLE;
+                sdmmc->address = address;
+                sdmmc->count = 0;
+            }
+        }
+
+        if (status == F_NO_ERROR)
+        {
+            status = stm32l4_sdmmc_transmit(sdmmc, data, DOSFS_BLK_SIZE * length, &check, false);
+
+            if (status == F_NO_ERROR)
+            {
+                if (check)
+                {
+#if (DOSFS_CONFIG_SDCARD_CRC == 1) && (DOSFS_CONFIG_SDCARD_DATA_RETRIES != 0)
+                    uint32_t count, offset;
+                    uint8_t temp[4];
+
+                    status = stm32l4_sdmmc_command(sdmmc, SD_CMD_APP_CMD, sdmmc->RCA, SD_WAIT_RESPONSE_SHORT);
+
+                    if (status == F_NO_ERROR)
+                    {
+                        status = stm32l4_sdmmc_receive(sdmmc, SD_ACMD_SEND_NUM_WR_BLOCKS, 0, &temp[0], 4, &count, STM32L4_SDMMC_CONTROL_STOP);
+
+                        if (status == F_NO_ERROR)
+                        {
+                            if (count == 4)
+                            {
+                                offset = (((uint32_t)temp[0] << 24) |
+                                          ((uint32_t)temp[1] << 16) |
+                                          ((uint32_t)temp[2] <<  8) |
+                                          ((uint32_t)temp[3] <<  0));
+
+                                if ((offset >= sdmmc->count) && ((offset - sdmmc->count) <= length))
+                                {
+                                    offset -= sdmmc->count;
+
+                                    STM32L4_SDMMC_STATISTICS_COUNT_N(sdcard_write_multiple, offset);
+
+                                    data += (DOSFS_BLK_SIZE * offset);
+
+                                    address += offset;
+                                    length -= offset;
+
+                                    if (offset)
+                                    {
+                                        STM32L4_SDMMC_STATISTICS_COUNT(sdcard_transmit_retry);
+
+                                        retries = DOSFS_CONFIG_SDCARD_DATA_RETRIES;
+
+                                        continue;
+                                    }
+                                    else
+                                    {
+                                        if (retries)
+                                        {
+                                            STM32L4_SDMMC_STATISTICS_COUNT(sdcard_transmit_retry);
+
+                                            retries--;
+
+                                            continue;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+#endif
+
+                    STM32L4_SDMMC_STATISTICS_COUNT(sdcard_transmit_fail);
+
+                    status = F_ERR_WRITE;
+                }
+                else
+                {
+                    STM32L4_SDMMC_STATISTICS_COUNT_N(sdcard_write_multiple, length);
+
+                    sdmmc->address += length;
+                    sdmmc->count += length;
+
+                    length = 0;
+                }
+            }
+        }
+    }
+    while ((status == F_NO_ERROR) && length);
+
+    return status;
+}
+
+static int stm32l4_sdmmc_write(void *context, uint32_t address, const uint8_t *data, uint32_t length, volatile uint8_t *p_status)
+{
+    stm32l4_sdmmc_t *sdmmc = (stm32l4_sdmmc_t*)context;
+    bool single = !p_status && (length == 1);
+    uint32_t last, prefix;
+    int status;
 
     if (!length)
     {
         return F_NO_ERROR;
     }
 
-    if ((p_status == NULL) && (length == 1))
+    status = stm32l4_sdmmc_lock(sdmmc, single ? STM32L4_SDMMC_STATE_READY : STM32L4_SDMMC_STATE_WRITE_MULTIPLE,
+                                address, p_status);
+    if (status != F_NO_ERROR)
     {
-	status = stm32l4_sdmmc_lock(sdmmc, STM32L4_SDMMC_STATE_READY, 0, NULL);
-
-	if (status == F_NO_ERROR)
-	{
-	    sdmmc->p_status = p_status;
-
-	    do
-	    {
-		status = stm32l4_sdmmc_command(sdmmc, SD_CMD_WRITE_SINGLE_BLOCK, (address << sdmmc->shift), SD_WAIT_RESPONSE_SHORT);
-	    
-		if (status == F_NO_ERROR)
-		{
-		    status = stm32l4_sdmmc_transmit(sdmmc, data, DOSFS_BLK_SIZE, &check, true);
-		
-		    if (status == F_NO_ERROR)
-		    {
-			if (check)
-			{
-#if (DOSFS_CONFIG_SDCARD_CRC == 1) && (DOSFS_CONFIG_SDCARD_DATA_RETRIES != 0)
-			    if (retries)
-			    {
-				STM32L4_SDMMC_STATISTICS_COUNT(sdcard_transmit_retry);
-			    
-				retries--;
-			    
-				continue;
-			    }
-#endif /* (DOSFS_CONFIG_SDCARD_CRC == 1) && (DOSFS_CONFIG_SDCARD_DATA_RETRIES != 0) */
-			
-			    STM32L4_SDMMC_STATISTICS_COUNT(sdcard_transmit_fail);
-			
-			    status = F_ERR_WRITE;
-			}
-			else
-			{
-			    STM32L4_SDMMC_STATISTICS_COUNT(sdcard_write_single);
-			
-			    address++;
-			    length--;
-
-			    status = stm32l4_sdmmc_write_sync(sdmmc, 0);
-			}
-		    }
-		}
-	    }
-	    while ((status == F_NO_ERROR) && length);
-
-	    status = stm32l4_sdmmc_unlock(sdmmc, status);
-	}
-    }
-    else
-    {
-	status = stm32l4_sdmmc_lock(sdmmc, STM32L4_SDMMC_STATE_WRITE_MULTIPLE, address, p_status);
-
-	if (status == F_NO_ERROR)
-	{
-	    sdmmc->p_status = p_status;
-
-	    do
-	    {
-		if (sdmmc->state != STM32L4_SDMMC_STATE_WRITE_MULTIPLE)
-		{
-		    status = stm32l4_sdmmc_command(sdmmc, SD_CMD_WRITE_MULTIPLE_BLOCK, (address << sdmmc->shift), SD_WAIT_RESPONSE_SHORT);
-			
-		    if (status == F_NO_ERROR)
-		    {
-			sdmmc->state = STM32L4_SDMMC_STATE_WRITE_MULTIPLE;
-			sdmmc->address = address;
-			sdmmc->count = 0;
-		    }
-		}
-
-		if (status == F_NO_ERROR)
-		{
-		    status = stm32l4_sdmmc_transmit(sdmmc, data, DOSFS_BLK_SIZE * length, &check, false);
-
-		    if (status == F_NO_ERROR)
-		    {
-			if (check)
-			{
-#if (DOSFS_CONFIG_SDCARD_CRC == 1) && (DOSFS_CONFIG_SDCARD_DATA_RETRIES != 0)
-			    uint32_t count, offset;
-			    uint8_t temp[4];
-				
-			    status = stm32l4_sdmmc_command(sdmmc, SD_CMD_APP_CMD, sdmmc->RCA, SD_WAIT_RESPONSE_SHORT);
-				
-			    if (status == F_NO_ERROR)
-			    {
-				status = stm32l4_sdmmc_receive(sdmmc, SD_ACMD_SEND_NUM_WR_BLOCKS, 0, &temp[0], 4, &count, STM32L4_SDMMC_CONTROL_STOP);
-				    
-				if (status == F_NO_ERROR)
-				{
-				    if (count == 4)
-				    {
-					offset = (((uint32_t)temp[0] << 24) |
-						  ((uint32_t)temp[1] << 16) |
-						  ((uint32_t)temp[2] <<  8) |
-						  ((uint32_t)temp[3] <<  0));
-
-					if ((offset >= sdmmc->count) && ((offset - sdmmc->count) <= length))
-					{
-					    offset -= sdmmc->count;
-
-					    STM32L4_SDMMC_STATISTICS_COUNT_N(sdcard_write_multiple, offset);
-				    
-					    data += (DOSFS_BLK_SIZE * offset);
-				    
-					    address += offset;
-					    length -= offset;
-
-					    if (offset)
-					    {
-						STM32L4_SDMMC_STATISTICS_COUNT(sdcard_transmit_retry);
-						    
-						retries = DOSFS_CONFIG_SDCARD_DATA_RETRIES;
-						    
-						continue;
-					    }
-					    else
-					    {
-						if (retries)
-						{
-						    STM32L4_SDMMC_STATISTICS_COUNT(sdcard_transmit_retry);
-							
-						    retries--;
-							
-						    continue;
-						}
-					    }
-					}
-				    }
-				}
-			    }
-#endif /* (DOSFS_CONFIG_SDCARD_CRC == 1) && (DOSFS_CONFIG_SDCARD_DATA_RETRIES != 0) */
-				
-			    STM32L4_SDMMC_STATISTICS_COUNT(sdcard_transmit_fail);
-			
-			    status = F_ERR_WRITE;
-			}
-			else
-			{
-			    STM32L4_SDMMC_STATISTICS_COUNT_N(sdcard_write_multiple, length);
-
-			    sdmmc->address += length;
-			    sdmmc->count += length;
-
-			    length = 0;
-
-			    if (p_status == NULL)
-			    {
-				status = stm32l4_sdmmc_write_stop(sdmmc);
-				
-				if (status == F_NO_ERROR)
-				{
-				    status = stm32l4_sdmmc_write_sync(sdmmc, 0);
-				}
-			    }
-			}
-		    }
-		}
-	    }
-	    while ((status == F_NO_ERROR) && length);
-	
-	    status = stm32l4_sdmmc_unlock(sdmmc, status);
-	}
+        return status;
     }
 
-    return status;
+    /* Lock can finish a previous transfer and report a deferred error
+     * only to its owner. Do not start another chunk for that file. */
+    if (p_status && (*p_status != F_NO_ERROR))
+    {
+        return stm32l4_sdmmc_unlock(sdmmc, *p_status);
+    }
+
+    last = stm32l4_sdmmc_last_block(sdmmc);
+    if ((address > last) || ((length - 1) > (last - address)))
+    {
+        return stm32l4_sdmmc_unlock(sdmmc, F_ERR_INVALIDSECTOR);
+    }
+
+    /* Some cards report OUT_OF_RANGE on CMD13 if an open-ended CMD25
+     * reaches the last sector. Stop before it and use a bounded CMD24.
+     * Keep the prefix and its retry count separate from the final block. */
+    prefix = (single || ((length - 1) == (last - address))) ? length - 1 : length;
+    if (prefix)
+    {
+        sdmmc->p_status = p_status;
+        status = stm32l4_sdmmc_write_multiple(sdmmc, address, data, prefix);
+    }
+
+    /* A last-sector-only request can also follow an open CMD25. */
+    if ((status == F_NO_ERROR) && (!p_status || (prefix != length)) &&
+        (sdmmc->state == STM32L4_SDMMC_STATE_WRITE_MULTIPLE))
+    {
+        status = stm32l4_sdmmc_write_stop(sdmmc);
+        if ((status == F_NO_ERROR) && (sdmmc->state == STM32L4_SDMMC_STATE_WRITE_STOP))
+        {
+            status = stm32l4_sdmmc_write_sync(sdmmc, 0);
+        }
+    }
+
+    if ((status == F_NO_ERROR) && (prefix != length))
+    {
+        /* A delayed prefix error can be delivered only to the owner. */
+        if (p_status && (*p_status != F_NO_ERROR))
+        {
+            status = *p_status;
+        }
+        else
+        {
+            status = stm32l4_sdmmc_write_single(sdmmc, address + prefix, data + prefix * DOSFS_BLK_SIZE);
+        }
+    }
+
+    return stm32l4_sdmmc_unlock(sdmmc, status);
 }
 
 static int stm32l4_sdmmc_sync(void *context, bool wait)

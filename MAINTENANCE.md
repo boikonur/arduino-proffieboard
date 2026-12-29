@@ -419,13 +419,39 @@ stream dispatch stayed at 240 B. The optional two-chunk example uses
 32 B of foreground stack instead of 24 B. The separate coverage check
 uses 40 B. Frame sizes do not establish peak nested stack use.
 
+## SD-31 · Completing the last physical sector
+
+A reopened 16 MiB reservation reached the end of the V3 test card.
+The last 4 KiB write returned 4,096 and the immediate file status was
+zero. While collecting deferred status, CMD13 returned 0x80000900
+with OUT_OF_RANGE set. The SDMMC cursor was 31,116,288, the physical
+sector count. Wait, flush and close returned error 17. All bytes still
+matched after remount. A second test reproduced that sequence with a
+simulated end-aligned FAT32 file in ordinary and sequential modes.
+
+The driver now checks capacity from the CSD under the card lock. It
+ends the open-ended write before the final sector, collects status
+and uses CMD24 for the last sector. No error bit is masked. Command
+tests include byte-addressed cards, block-addressed cards, partial
+retries, pending owners and requests spanning the media boundary.
+If locking completes an earlier write with an error for this file, the
+driver does not send its next chunk. Another owner can proceed after
+file-specific failures. Injected range, write-protect and ECC errors on
+the last block still fail the transfer. See [SD-31](tests/CASES.md#storage-fault-experiments).
+
+On the instrumented V3, two independent 48 MHz reopened reservations
+each completed the seven-sector prefix and one final sector at LBA
+31,116,287. Both verified after remount with all seven voices continuous.
+The SPI path is unchanged. Check the physical address before claiming
+coverage on a second card. A partition can stop short of the end.
+
 ## Next work in order
 
 | Priority and owner | Next change or investigation | Acceptance and rollback |
 | --- | --- | --- |
 | P0 · host tools | Check the native bundled tool's actual listing on every host and MCU family. The launchers reject unknown layouts and older V3 stubs using the L433 stack. Rebuild the full image with this fork. | Run HOST-01 against recorded listings before HW-02. Stop on unknown geometry or unclear identity. Independently identify V1 and V2. A matching layout cannot detect a same-size substitute or a device swap after the scan. |
 | P0 · USB bench | Verify suspend on an enumerated host, then physical removal during queued transfers. Compare throughput, interrupt latency and callbacks on both MCU families. | Run HW-02 and IO-12 through IO-14. Require recovery without a power cycle, no cross-session bytes and one release for every accepted buffer. Check audio timing under sustained writes. |
-| P0 · storage and bench | Repeat SD-15, SD-16, SD-18, SD-20, SD-21, SD-23, SD-24, SD-26, SD-28, SD-29 and SD-30 across cards and on physical V1/V2 SPI where applicable. Measure refill headroom and save latency under a prop workload, including fragmented media. | Finish HW-04 with a bus capture, audio and safe USB handoff. Preserve the previous build and a checked media image for rollback. |
+| P0 · storage and bench | Repeat SD-15, SD-16, SD-18, SD-20, SD-21, SD-23, SD-24, SD-26, SD-28, SD-29, SD-30 and SD-31 across cards and on physical V1/V2 SPI where applicable. Measure refill headroom and save latency under a prop workload, including fragmented media. | Finish HW-04 with a bus capture, audio and safe USB handoff. Preserve the previous build and a checked media image for rollback. |
 | P1 · peripherals | Confirm the Wire boundary with a second controller and bus capture. Review unused timer ownership and SAI shutdown if external clocks stop. | Run IO-15 and HW-05. Check overflow status in the callback and ensure a clean next message. |
 | P1 · packaging | Compare the two hosted reports. Rebuild a release archive in a clean environment, reconcile the source version and package index, and verify checksum, installed tools and board discovery. Check the 32-bit Linux helper and Intel macOS binaries on supported hosts. | Run PKG-01 through PKG-03 on the distribution itself. A source build cannot certify the release archive. Keep the previous package available until the candidate passes. |
 

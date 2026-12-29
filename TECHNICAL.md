@@ -152,6 +152,24 @@ This wait can block for as long as the card takes to finish. It leaves
 cached partial sectors and file metadata for the normal flush and close
 path. Check those operations too. See [SD-27](tests/CASES.md#storage-fault-experiments).
 
+### Last physical sector on V3
+
+The SDMMC driver checks the request against the card CSD after acquiring
+the card. Subtracting the start address from the last address avoids
+overflow at the end of the range. If a write reaches the physical end,
+the driver finishes any preceding CMD25 stream and checks status before
+issuing a single CMD24 for the final sector. ACMD22 retries apply to the
+prefix only. A one-sector write can follow a stream from the same file.
+A failure reported to that owner while finishing the prefix prevents
+the last write. If acquiring the card lock delivers a delayed
+error to this same file, the driver issues no new data command for it.
+The card lock remains held throughout.
+
+This avoids leaving an open-ended write at the media boundary. CMD13
+range errors still fail the operation. The end of a partition or file
+alone does not select this path. SPI uses a separate transport. See
+[SD-31](tests/CASES.md#storage-fault-experiments).
+
 ### Choosing when to save
 
 For replaceable settings, [DeferredSave](libraries/DeferredSave/README.md)
