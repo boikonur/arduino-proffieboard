@@ -6313,14 +6313,21 @@ static int dosfs_path_find_entry(dosfs_volume_t *volume, uint32_t clsno, uint32_
 			}
 			else
 			{
-			    if (((index << DOSFS_DIR_SHIFT) & ~volume->cls_mask) == (((index + count) << DOSFS_DIR_SHIFT) & ~volume->cls_mask))
+			    /* A final slot fitting exactly needs no extension. At the end
+			     * of the chain an aligned index means the cluster is full.
+			     */
+			    uint32_t available = (blkno == blkno_e) ? 0 :
+				(volume->cls_size - ((index << DOSFS_DIR_SHIFT) & volume->cls_mask)) >> DOSFS_DIR_SHIFT;
+
+			    if ((count <= available) && ((index + count) <= 0x00010000))
 			    {
 				*p_clsno = clsno;
 				*p_index = index;
 			    }
 			    else
 			    {
-				if ((index + count) <= 0x00010000)
+				if (((index + count) <= 0x00010000) &&
+				    (count <= available + (volume->cls_size >> DOSFS_DIR_SHIFT)))
 				{
 				    *p_clsno = clsno;
 				    *p_index = index | 0x00020000;
@@ -6481,6 +6488,16 @@ static int dosfs_path_find_file(dosfs_volume_t *volume, const char *filename, ui
     return status;
 }
 
+/* Lookup and creation leave the primary entry in the directory cache.
+ * The first long-name slot may belong to a different directory cluster.
+ * Fixed FAT12/16 roots still use DOSFS_CLSNO_NONE and a root-relative index.
+ */
+static uint32_t dosfs_path_primary_cluster(dosfs_volume_t *volume, uint32_t clsno)
+{
+    return (clsno == DOSFS_CLSNO_NONE) ? clsno :
+        ((volume->dir_cache.blkno - volume->cls_blk_offset) >> volume->cls_blk_shift);
+}
+
 static int dosfs_path_find_next(dosfs_volume_t *volume, F_FIND *find)
 {
     int status = F_NO_ERROR;
@@ -6525,7 +6542,7 @@ static int dosfs_path_find_next(dosfs_volume_t *volume, F_FIND *find)
 		    find->cluster = (uint32_t)DOSFS_FTOHS(dir->dir_clsno_lo);
 		}
 
-		find->find_clsno = clsno;
+		find->find_clsno = dosfs_path_primary_cluster(volume, clsno);
 #if (DOSFS_CONFIG_VFAT_SUPPORTED == 1)
 		find->find_index = index + volume->dir_entries +1;
 #else /* (DOSFS_CONFIG_VFAT_SUPPORTED == 1) */
@@ -6771,7 +6788,7 @@ static int dosfs_path_create_entry(dosfs_volume_t *volume, uint32_t clsno_d, uin
 		{
 		    blkno = DOSFS_CLSNO_TO_BLKNO(clsno) + DOSFS_INDEX_TO_BLKCNT(index);
 #if (DOSFS_CONFIG_VFAT_SUPPORTED == 1)
-		    blkno_e = blkno + volume->cls_blk_size;
+		    blkno_e = DOSFS_CLSNO_TO_BLKNO_NEXT(clsno);
 #endif /* (DOSFS_CONFIG_VFAT_SUPPORTED == 1) */
 		}
 		
@@ -6837,7 +6854,7 @@ static int dosfs_path_create_entry(dosfs_volume_t *volume, uint32_t clsno_d, uin
 
 				blkno++;
 
-				if (blkno == blkno_e)
+				if ((status == F_NO_ERROR) && (blkno == blkno_e))
 				{
 				    status = dosfs_cluster_read(volume, clsno, &clsno);
 		
@@ -7092,7 +7109,7 @@ static dosfs_file_t * dosfs_file_enumerate(dosfs_volume_t *volume, dosfs_file_t 
 
     file = NULL;
 
-    do
+    while (file_s < file_e)
     {
 	if (file_s->mode && (file_s->dir_clsno == clsno) && (file_s->dir_index == index))
 	{
@@ -7102,10 +7119,19 @@ static dosfs_file_t * dosfs_file_enumerate(dosfs_volume_t *volume, dosfs_file_t 
 
 	file_s++;
     }
-    while (file_s < file_e);
 #endif /* (DOSFS_CONFIG_MAX_FILES == 1) */
 
     return file;
+}
+
+/* Rename and delete receive the first slot. Match open handles by primary. */
+static int dosfs_file_is_open(dosfs_volume_t *volume, uint32_t clsno, uint32_t index)
+{
+#if (DOSFS_CONFIG_VFAT_SUPPORTED == 1)
+    clsno = dosfs_path_primary_cluster(volume, clsno);
+    index += volume->dir_entries;
+#endif
+    return dosfs_file_enumerate(volume, NULL, clsno, index) != NULL;
 }
 
 static int dosfs_file_sync(dosfs_volume_t *volume, dosfs_file_t *file, int access, int modify, uint32_t first_clsno, uint32_t length)
@@ -8118,6 +8144,7 @@ static int dosfs_file_open(dosfs_volume_t *volume, const char *filename, uint32_
 				}
 #endif /* (DOSFS_CONFIG_VFAT_SUPPORTED == 1) */
 
+				clsno = dosfs_path_primary_cluster(volume, clsno);
 				file->dir_clsno = clsno;
 				file->dir_index = index;
 				file->length = DOSFS_FTOHL(dir->dir_file_size);
@@ -8188,6 +8215,7 @@ static int dosfs_file_open(dosfs_volume_t *volume, const char *filename, uint32_
 				    index = (index & 0x0000ffff);
 #endif /* (DOSFS_CONFIG_VFAT_SUPPORTED == 1) */
 
+				    clsno = dosfs_path_primary_cluster(volume, clsno);
 				    file->dir_clsno = clsno;
 				    file->dir_index = index;
 				    file->length = 0;
@@ -10067,7 +10095,7 @@ int f_rename(const char *filename, const char *newname)
 			    }
 			    else
 			    {
-				if (dosfs_file_enumerate(volume, NULL, clsno_o, index_o))
+				if (dosfs_file_is_open(volume, clsno_o, index_o))
 				{
 				    status = F_ERR_LOCKED;
 				}
@@ -10254,7 +10282,7 @@ int f_move(const char *filename, const char *newname)
 			    }
 			    else
 			    {
-				if (dosfs_file_enumerate(volume, NULL, clsno_o, index_o))
+				if (dosfs_file_is_open(volume, clsno_o, index_o))
 				{
 				    status = F_ERR_LOCKED;
 				}
@@ -10448,7 +10476,7 @@ int f_delete(const char *filename)
 		}
 		else
 		{
-		    if (dosfs_file_enumerate(volume, NULL, clsno, index))
+		    if (dosfs_file_is_open(volume, clsno, index))
 		    {
 			status = F_ERR_LOCKED;
 		    }
