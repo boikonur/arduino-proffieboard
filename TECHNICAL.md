@@ -185,7 +185,7 @@ fault injection on simulated media and the physical throughput procedure.
 
 ### Serving WAV data while storage is busy
 
-The [ProffieOS integration](https://github.com/boikonur/ProffieOS/blob/97818dc04ff4ba7ac6208ca75e80e5f4eb9cfe06/SD_AUDIO.md)
+The [ProffieOS integration](https://github.com/boikonur/ProffieOS/blob/bcde175a0369bcf9f3f7dcce697758de347b24e0/SD_AUDIO.md)
 uses this core's `DOSFS_BUFFERED_READER_PREFETCH` capability. A foreground
 owner calls `prefetch()` before writing. Each call transfers at most 2 KiB
 and can do nothing if there is insufficient free space or no more data.
@@ -194,11 +194,28 @@ during prefetch. It returns all requested bytes or zero. A miss leaves the
 position unchanged. The consumer must never interrupt open, ordinary read,
 seek or close. Use one producer and one consumer per reader.
 
-V3 defaults to two 16 KiB slots in the paired application. The stock
-512-sample mixer rings stay in place. Further files use ordinary reads.
-The board package alone does not allocate that pool. Check RAM headroom
-and test the actual voice count. Do not select card timings by model or
-assume a fixed bound on write latency.
+The paired V3 application reserves a 24 KiB pool divided among up to
+seven WAV players. Its 512-sample output rings stay in place. Earlier
+cores and explicit fixed-slot settings retain separate fallback paths.
+The board package alone does not allocate the pool.
+
+`DOSFS_BUFFERED_READER_EXTERNAL` provides `DOSFSExternalReader`. Supply
+word-aligned, non-overlapping storage with `bind(data, bytes)` before
+reading. Use a positive whole number of sectors and keep the storage
+alive. A changed slice invalidates cached bytes, retains the cursor and
+can require a seek on the next refill. Exclude all other access to the
+affected slices while changing the layout. Never rebind while an
+interrupt can consume from them.
+
+Ordinary external reads refill at most 2 KiB per transfer. The fixed
+reader retains its 4 KiB maximum. With `DOSFS_BUFFERED_READER_MINIMUM`,
+`prefetch(minimum)` returns without reading until enough whole sectors
+are free. The threshold is capped
+at the smaller of the slice and 2 KiB. Wrap and EOF can shorten a read.
+The paired application uses one turn per voice in each bounded pass.
+The time that fits in RAM depends on stream count, format and available
+bytes. Verify [SD-25 and SD-26](tests/CASES.md#storage-fault-experiments)
+on representative media. Do not select timing by card brand.
 
 ## Editing a driver
 

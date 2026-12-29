@@ -302,13 +302,25 @@ A separate 2 MiB forward read in 512-byte pieces on the final build measured 1.8
 
 This is digital evidence from one board and one card. RAM-backed FAT12/16/32 tests covered fragmented reads, seeks and interrupted refills. Simulated stalls beyond the cache duration still caused shortfalls. Test additional voices, stereo, effect changes and other cards separately. There is no universal upper bound on usable storage service time in this design.
 
+## Shared WAV storage with up to seven voices
+
+Pair this core with [ProffieOS 8.10 at bcde175](https://github.com/boikonur/ProffieOS/tree/bcde175a0369bcf9f3f7dcce697758de347b24e0/SD_AUDIO.md). Run [SD-25 and SD-26](tests/CASES.md#storage-fault-experiments). The earlier two-slot results above are the baseline. The new V3 default divides 24 KiB among open WAV readers. An otherwise matching V3 build went from 62,560 to 54,600 bytes of static RAM, saving **7,960 bytes** after reader state. Smaller budgets trade away time under a storage lock. V1 and V2 retain ordinary reads by default.
+
+One V3 and one FAT32 card ran the production mixer with 512-sample rings and up to seven independent mono 44.1 kHz, 16-bit streams. A command loop replaced normal prop startup. Each pass grew, overwrote or filled a reserved 16 MiB file in 4 KiB requests and checked it after remount. With two fixed slots, five of six valid writes without synthetic delays had shortfalls. With the shared pool, all ten initial passes at 24 MHz completed without missing samples, including three with added waits. At 48 MHz, eight of ten did so.
+
+* One seven-voice overwrite at 48 MHz included a **138.550 ms** request. All seven voices ran short. One more seven-voice growth pass and five more overwrites at 48 MHz had no shortfalls. Their longest request was 30.946 ms.
+* A two-voice pass with two deliberate 120 ms waits reached **140.006 ms** and missed 572 voice samples. The four- and seven-voice passes with 45 and 20 ms waits respectively were clean at both clock rates.
+* All checked PCM bytes and remounted files matched. No decoder file reads occurred during foreground locks. DMA and SAI reported no errors. Two batches of 4,096 settings edits during seven-voice playback each resulted in one verified idle save.
+
+Requests include foreground preparation. Seven such streams consume about 84 KiB in 139 ms. Neither a smaller pool nor preallocation can guarantee continuous playback through arbitrary storage stalls. Defer nonessential writes until idle. Repeat with other cards, fragmented files, stereo and actual prop workloads before drawing broader conclusions. These are digital checks without an acoustic measurement.
+
 ## Next work in order
 
 | Priority and owner | Next change or investigation | Acceptance and rollback |
 | --- | --- | --- |
 | P0 · host tools | Check the native bundled tool's actual listing on every host and MCU family. The launchers reject unknown layouts and older V3 stubs using the L433 stack. Rebuild the full image with this fork. | Run HOST-01 against recorded listings before HW-02. Stop on unknown geometry or unclear identity. Independently identify V1 and V2. A matching layout cannot detect a same-size substitute or a device swap after the scan. |
 | P0 · USB bench | Verify suspend on an enumerated host, then physical removal during queued transfers. Compare throughput, interrupt latency and callbacks on both MCU families. | Run HW-02 and IO-12 through IO-14. Require recovery without a power cycle, no cross-session bytes and one release for every accepted buffer. Check audio timing under sustained writes. |
-| P0 · storage and bench | Repeat SD-15, SD-16, SD-18, SD-20, SD-21, SD-23 and SD-24 across cards and on physical V1/V2 SPI where applicable. Measure refill headroom and save latency under a prop workload, including fragmented media. | Finish HW-04 with a bus capture, audio and safe USB handoff. Preserve the previous build and a checked media image for rollback. |
+| P0 · storage and bench | Repeat SD-15, SD-16, SD-18, SD-20, SD-21, SD-23, SD-24 and SD-26 across cards and on physical V1/V2 SPI where applicable. Measure refill headroom and save latency under a prop workload, including fragmented media. | Finish HW-04 with a bus capture, audio and safe USB handoff. Preserve the previous build and a checked media image for rollback. |
 | P1 · peripherals | Confirm the Wire boundary with a second controller and bus capture. Review unused timer ownership and SAI shutdown if external clocks stop. | Run IO-15 and HW-05. Check overflow status in the callback and ensure a clean next message. |
 | P1 · packaging | Compare the two hosted reports. Rebuild a release archive in a clean environment, reconcile the source version and package index, and verify checksum, installed tools and board discovery. Check the 32-bit Linux helper and Intel macOS binaries on supported hosts. | Run PKG-01 through PKG-03 on the distribution itself. A source build cannot certify the release archive. Keep the previous package available until the candidate passes. |
 
