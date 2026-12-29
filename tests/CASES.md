@@ -83,6 +83,32 @@ Run an acknowledged CMD24 with 128 FIFO words and successful block completion. T
 | IO-10 · P1 · Review | Build V3 with CDC+WebUSB. Inspect the returned URL descriptor first with the default, then call the landing page macro at file scope after loop with scheme 1 and text example.org/path. | The override compiles directly in the sketch. Descriptor length is 19 for the override, type 3, scheme 1. The payload excludes the scheme and NUL. The default omits the scheme too. Verify the bytes, including the first three fields. |
 | IO-11 · P1 · Review | Build a standalone C++ sketch that edits an Arduino String without using Serial. Trim tabs and spaces around text and a whitespace-only string. Remove one character at offset 2 in abXcdefgh. Replace both occurrences of abc in abcXdefghabcijklm with !. Evaluate max on 2 and 9 in both orders, then on -2 and -3. | The link resolves the platform heap implementation without sketch stubs. Trim preserves the text and empties the blank input. The other results are abcdefgh and !Xdefgh!ijklm with matching length and terminator. The maxima are 9, 9 and -2. |
 
+### IO-12 · CDC and WebUSB buffer lifetime · P0 · Review
+
+Use a linked sketch that exercises both the ordinary write and the asynchronous overload with distinct release counters. Use the actual USB interrupt handler and PendSV dispatcher with simulated endpoint registers and packet memory. Start with a configured host and asserted DTR. Repeat independently for CDC and WebUSB, then with both active.
+
+1. Queue a numbered 391-byte asynchronous buffer behind 1, 63, 64, 128 and 256 ordinary bytes. Also test the direct asynchronous path. Suspend before the first completion, then at each packet boundary. Modify the borrowed bytes as soon as the callback fires. Resume, acknowledge the remaining packets and drain PendSV.
+2. Expect the ring bytes first, then the original bytes in order. Suspend alone must never release the buffer. Require exactly one release, no read after release, and a successful second write. An immediate rejection must produce no callback.
+3. Repeat with a bus reset instead of resume. Leave one unsent byte and unread input in separate runs. Require one release for each accepted write, no old input or unsent output after enumeration, and a working new transfer. Repeat with end during suspend, then begin. A previously staged packet may still complete on the same connection. No code may subsequently read the caller's buffer.
+4. Force a rejected queued submission, delay callback dispatch and then fill the PendSV queue. Check that release still occurs once and that the caller's interrupt mask is unchanged. Record the callback context, packet sequence, first divergent offset and final busy state. A release permits memory reuse. It cannot certify delivery.
+
+### IO-13 · Wake, reset and serial close · P0 · Review
+
+1. Start in default, addressed and configured states. Suspend twice and wake once. Require restoration of the original state. A wake without suspend must leave the state unchanged. Pair wake with bus reset and require a fresh default state. Check FSUSP is set before clearing SUSP.
+2. With the device configured, keep VBUS high through 16 timer checks with no frames. Expect no disconnect. Lower VBUS and require teardown. Repeat the no-frame test on a device which has never configured and verify the enumeration timeout still works.
+3. For each data direction, deliver a completion in the wake interrupt and again one interrupt before wake. Preserve the final packet once and allow the next transfer. Deliver two OUT packets before the first line-control request and verify both can be read.
+4. Drop DTR with an active transfer and stop host reads. Flush must return without releasing a borrowed buffer. Reopen, drain and repeat 32 times. Check end while closed and a host that never asserted DTR. For the latter, a pending completion must still be serviced by flush. Save state, callback and endpoint transitions.
+
+### IO-14 · USB packet boundaries · P0 · Review
+
+For byte counts 0 through 64, exercise both packet-memory copy directions on aligned and odd application addresses. Place guard bytes on both sides and trace reads from the source. Require an exact payload, no source read beyond its end, no writes beyond the destination and halfword accesses to packet memory. Only the unused high byte of the final packet-memory halfword may be padded. Save the length, alignment and address for any discrepancy.
+
+### IO-15 · Wire peripheral receive · P0 · Review
+
+1. Start Wire at a test peripheral address with onReceive recording count, status and bytes, and onRequest replying 5A 11 22 in hex. Feed an ascending sequence including lengths 0, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 255, 256 and 257. End by STOP, repeated write or repeated read. Supply the final RXNE separately and together with the end flag. Repeat via polling and the event interrupt.
+2. Require one receive callback per message, including exactly 32 bytes at capacity. For longer messages retain the first 32 and require Wire.status() to return 4 inside onReceive. The controller may see ACK for discarded bytes. Verify one RXDR read per byte and no buffer overrun. Require the exact three-byte reply on a repeated read.
+3. Follow every case with a distinct five-byte write. Expect all five new bytes and status zero. Repeat with a lower-level streaming client supplying successive 16-byte buffers. Expect every byte across refills. Preserve the callback trace and first discrepancy, then discard the fixture.
+
 ## Host and hardware procedures
 
 ### HOST-01 · DFU selection and status · P0 · CI and review

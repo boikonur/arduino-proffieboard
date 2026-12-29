@@ -38,6 +38,24 @@ Use the full DFU file. An IAP omits the first 1 KiB. Rebuild older V3 images wit
 If a layout is rejected, record the listing and check the MCU and board selection before retrying.
 A completed progress bar alone cannot confirm the transfer. Check the final exit status.
 
+## USB and Wire behavior
+
+An accepted asynchronous CDC or WebUSB write borrows its buffer until the release callback.
+Suspend pauses the transfer. Resume continues in order. Reset, end or a rejected follow-up
+submission can cancel it. A release lets you reuse the memory even if delivery was interrupted.
+An immediately rejected request has no callback. Use short, interrupt-safe callbacks.
+They normally run via PendSV and can run directly when its queue is full.
+
+Flush stops waiting when the bus suspends, the session resets or the host drops DTR.
+It does not cancel the buffer. A host that holds DTR high and stops reading can still block
+a synchronous flush. Closing the terminal alone is different from resetting the USB connection.
+A USB reset discards unread input and unsent output from the previous session.
+
+A Wire peripheral receives up to 32 bytes per message. Read Wire.status() inside onReceive.
+A longer message returns the first 32 bytes and status 4. Extra bytes are drained and may
+still be acknowledged on the bus. The next address match clears the status.
+See [IO-12 through IO-15](tests/CASES.md) for reproduction and expected behavior.
+
 ## Rebuilding the system libraries
 
 Arduino links the prebuilt libraries in `system/STM32L4xx/Lib`. After editing the system sources,
