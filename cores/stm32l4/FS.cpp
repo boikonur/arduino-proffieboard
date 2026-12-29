@@ -236,6 +236,18 @@ File FS::open(const String& path, const char* mode) {
     return open(path.c_str(), mode);
 }
 
+#if (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1)
+File FS::openPreallocated(const char* path, uint32_t capacity) {
+    File file;
+    file._file = f_open_preallocated(path, capacity);
+    return file;
+}
+
+File FS::openPreallocated(const String& path, uint32_t capacity) {
+    return openPreallocated(path.c_str(), capacity);
+}
+#endif
+
 bool FS::exists(const char* path) {
     unsigned char attr;
 

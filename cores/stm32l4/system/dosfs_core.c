@@ -95,7 +95,7 @@ static int dosfs_cluster_chain_create(dosfs_volume_t *volume, uint32_t clsno, ui
 static int dosfs_cluster_chain_create_sequential(dosfs_volume_t *volume, uint32_t clsno, uint32_t clscnt, uint32_t *p_clsno_a, uint32_t *p_clsno_l);
 #endif /* (DOSFS_CONFIG_SEQUENTIAL_SUPPORTED == 1) */
 #if (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1)
-static int dosfs_cluster_chain_create_contiguous(dosfs_volume_t *volume, uint32_t clscnt, uint32_t *p_clsno_a);
+static int dosfs_cluster_chain_create_contiguous(dosfs_volume_t *volume, uint32_t clscnt, uint32_t unit, uint32_t *p_clsno_a);
 #endif /* (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1) */
 static int dosfs_cluster_chain_destroy(dosfs_volume_t *volume, uint32_t clsno, uint32_t clsdata);
 
@@ -141,7 +141,7 @@ static int dosfs_file_seek(dosfs_volume_t *volume, dosfs_file_t *file, uint32_t 
 static int dosfs_file_shrink(dosfs_volume_t *volume, dosfs_file_t *file);
 static int dosfs_file_extend(dosfs_volume_t *volume, dosfs_file_t *file, uint32_t length);
 #if (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1)
-static int dosfs_file_reserve(dosfs_volume_t *volume, dosfs_file_t *file, uint32_t size);
+static int dosfs_file_reserve(dosfs_volume_t *volume, dosfs_file_t *file, uint32_t size, int create);
 #endif /* (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1) */
 static int dosfs_file_open(dosfs_volume_t *volume, const char *filename, uint32_t mode, uint32_t size, dosfs_file_t **p_file);
 static int dosfs_file_close(dosfs_volume_t *volume, dosfs_file_t *file);
@@ -4059,20 +4059,23 @@ static int dosfs_cluster_chain_create_sequential(dosfs_volume_t *volume, uint32_
 
 #if (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1)
 
-/* Find a single run of whole free allocation units before linking it. */
-static int dosfs_cluster_chain_create_contiguous(dosfs_volume_t *volume, uint32_t clscnt, uint32_t *p_clsno_a)
+/* Only the legacy erase path needs whole allocation units. With unit == 0,
+ * search every data cluster, including the edges outside complete AUs.
+ */
+static int dosfs_cluster_chain_create_contiguous(dosfs_volume_t *volume, uint32_t clscnt, uint32_t unit, uint32_t *p_clsno_a)
 {
     int status = F_NO_ERROR;
     uint32_t clsno_a, clsno_n, clscnt_a, clsdata;
 
-    uint32_t unit = dosfs_clusters_per_au(volume);
+    uint32_t first = unit ? volume->start_clsno : 2;
+    uint32_t end = unit ? volume->end_clsno : volume->last_clsno + 1;
 
-    if (!unit || !clscnt || (clscnt > volume->end_clsno - volume->start_clsno))
+    if (!clscnt || (clscnt > end - first))
     {
         return F_ERR_NOMOREENTRY;
     }
 
-    clsno_a = volume->end_clsno;
+    clsno_a = end;
     clscnt_a = 0;
 
     do
@@ -4095,11 +4098,14 @@ static int dosfs_cluster_chain_create_contiguous(dosfs_volume_t *volume, uint32_
 		 * to the next candidate, which lies below this unit.
 		 */
 		clscnt_a = 0;
-		clsno_a -= (clsno_a - volume->start_clsno) % unit;
+		if (unit)
+		{
+		    clsno_a -= (clsno_a - first) % unit;
+		}
 	    }
 	}
     }
-    while ((status == F_NO_ERROR) && (clscnt != clscnt_a) && (clsno_a != volume->start_clsno));
+    while ((status == F_NO_ERROR) && (clscnt != clscnt_a) && (clsno_a != first));
 
     if (status == F_NO_ERROR)
     {
@@ -6307,14 +6313,21 @@ static int dosfs_path_find_entry(dosfs_volume_t *volume, uint32_t clsno, uint32_
 			}
 			else
 			{
-			    if (((index << DOSFS_DIR_SHIFT) & ~volume->cls_mask) == (((index + count) << DOSFS_DIR_SHIFT) & ~volume->cls_mask))
+			    /* A final slot fitting exactly needs no extension. At the end
+			     * of the chain an aligned index means the cluster is full.
+			     */
+			    uint32_t available = (blkno == blkno_e) ? 0 :
+				(volume->cls_size - ((index << DOSFS_DIR_SHIFT) & volume->cls_mask)) >> DOSFS_DIR_SHIFT;
+
+			    if ((count <= available) && ((index + count) <= 0x00010000))
 			    {
 				*p_clsno = clsno;
 				*p_index = index;
 			    }
 			    else
 			    {
-				if ((index + count) <= 0x00010000)
+				if (((index + count) <= 0x00010000) &&
+				    (count <= available + (volume->cls_size >> DOSFS_DIR_SHIFT)))
 				{
 				    *p_clsno = clsno;
 				    *p_index = index | 0x00020000;
@@ -6475,6 +6488,16 @@ static int dosfs_path_find_file(dosfs_volume_t *volume, const char *filename, ui
     return status;
 }
 
+/* Lookup and creation leave the primary entry in the directory cache.
+ * The first long-name slot may belong to a different directory cluster.
+ * Fixed FAT12/16 roots still use DOSFS_CLSNO_NONE and a root-relative index.
+ */
+static uint32_t dosfs_path_primary_cluster(dosfs_volume_t *volume, uint32_t clsno)
+{
+    return (clsno == DOSFS_CLSNO_NONE) ? clsno :
+        ((volume->dir_cache.blkno - volume->cls_blk_offset) >> volume->cls_blk_shift);
+}
+
 static int dosfs_path_find_next(dosfs_volume_t *volume, F_FIND *find)
 {
     int status = F_NO_ERROR;
@@ -6519,7 +6542,7 @@ static int dosfs_path_find_next(dosfs_volume_t *volume, F_FIND *find)
 		    find->cluster = (uint32_t)DOSFS_FTOHS(dir->dir_clsno_lo);
 		}
 
-		find->find_clsno = clsno;
+		find->find_clsno = dosfs_path_primary_cluster(volume, clsno);
 #if (DOSFS_CONFIG_VFAT_SUPPORTED == 1)
 		find->find_index = index + volume->dir_entries +1;
 #else /* (DOSFS_CONFIG_VFAT_SUPPORTED == 1) */
@@ -6746,7 +6769,10 @@ static int dosfs_path_create_entry(dosfs_volume_t *volume, uint32_t clsno_d, uin
 	
 	    /* The fat cache needs to be flushed before any dir entry update.
 	     */
-	    status = dosfs_fat_cache_flush(volume);
+	    if (status == F_NO_ERROR)
+	    {
+		status = dosfs_fat_cache_flush(volume);
+	    }
 
 	    if (status == F_NO_ERROR)
 	    {
@@ -6762,7 +6788,7 @@ static int dosfs_path_create_entry(dosfs_volume_t *volume, uint32_t clsno_d, uin
 		{
 		    blkno = DOSFS_CLSNO_TO_BLKNO(clsno) + DOSFS_INDEX_TO_BLKCNT(index);
 #if (DOSFS_CONFIG_VFAT_SUPPORTED == 1)
-		    blkno_e = blkno + volume->cls_blk_size;
+		    blkno_e = DOSFS_CLSNO_TO_BLKNO_NEXT(clsno);
 #endif /* (DOSFS_CONFIG_VFAT_SUPPORTED == 1) */
 		}
 		
@@ -6828,7 +6854,7 @@ static int dosfs_path_create_entry(dosfs_volume_t *volume, uint32_t clsno_d, uin
 
 				blkno++;
 
-				if (blkno == blkno_e)
+				if ((status == F_NO_ERROR) && (blkno == blkno_e))
 				{
 				    status = dosfs_cluster_read(volume, clsno, &clsno);
 		
@@ -7083,7 +7109,7 @@ static dosfs_file_t * dosfs_file_enumerate(dosfs_volume_t *volume, dosfs_file_t 
 
     file = NULL;
 
-    do
+    while (file_s < file_e)
     {
 	if (file_s->mode && (file_s->dir_clsno == clsno) && (file_s->dir_index == index))
 	{
@@ -7093,10 +7119,19 @@ static dosfs_file_t * dosfs_file_enumerate(dosfs_volume_t *volume, dosfs_file_t 
 
 	file_s++;
     }
-    while (file_s < file_e);
 #endif /* (DOSFS_CONFIG_MAX_FILES == 1) */
 
     return file;
+}
+
+/* Rename and delete receive the first slot. Match open handles by primary. */
+static int dosfs_file_is_open(dosfs_volume_t *volume, uint32_t clsno, uint32_t index)
+{
+#if (DOSFS_CONFIG_VFAT_SUPPORTED == 1)
+    clsno = dosfs_path_primary_cluster(volume, clsno);
+    index += volume->dir_entries;
+#endif
+    return dosfs_file_enumerate(volume, NULL, clsno, index) != NULL;
 }
 
 static int dosfs_file_sync(dosfs_volume_t *volume, dosfs_file_t *file, int access, int modify, uint32_t first_clsno, uint32_t length)
@@ -7255,6 +7290,14 @@ static int dosfs_file_flush(dosfs_volume_t *volume, dosfs_file_t *file, int clos
 	    file->status = status;
 	}
 
+	/* A failed cached write or device sync could leave old data in a
+	 * no-erase reservation. Keep its last successfully published length.
+	 */
+	if ((file->mode & DOSFS_FILE_MODE_PREALLOCATE) && (file->status != F_NO_ERROR))
+	{
+	    return file->status;
+	}
+
 	if (close || (file->flags & (DOSFS_FILE_FLAG_DIR_MODIFIED | DOSFS_FILE_FLAG_DATA_MODIFIED)))
 	{
 	    status = dosfs_file_sync(volume, file, close, (file->flags & (DOSFS_FILE_FLAG_DIR_MODIFIED | DOSFS_FILE_FLAG_DATA_MODIFIED)), file->first_clsno, file->length);
@@ -7278,6 +7321,12 @@ static int dosfs_file_seek(dosfs_volume_t *volume, dosfs_file_t *file, uint32_t 
 {
     int status = F_NO_ERROR;
     uint32_t clsno, clscnt, offset;
+
+    /* A no-erase reservation must grow only through explicit writes. */
+    if ((file->mode & DOSFS_FILE_MODE_PREALLOCATE) && (position > file->length))
+    {
+        return F_ERR_EOF;
+    }
 
     file->read_run = 0;
 
@@ -7419,7 +7468,7 @@ static int dosfs_file_shrink(dosfs_volume_t *volume, dosfs_file_t *file)
 
 	    if (status == F_NO_ERROR)
 	    {
-		status = dosfs_file_sync(volume, file, FALSE, FALSE, DOSFS_CLSNO_NONE, file->length);
+		status = dosfs_file_sync(volume, file, FALSE, FALSE, DOSFS_CLSNO_NONE, 0);
 	    }
 
 #else /* (DOSFS_CONFIG_TRANSACTION_SAFE_SUPPORTED == 1) */
@@ -7429,7 +7478,7 @@ static int dosfs_file_shrink(dosfs_volume_t *volume, dosfs_file_t *file)
 	     * deleted "file->first_clsno" on disk is properly zeroed out.
 	     */
 
-	    status = dosfs_file_sync(volume, file, FALSE, FALSE, DOSFS_CLSNO_NONE, file->length);
+	    status = dosfs_file_sync(volume, file, FALSE, FALSE, DOSFS_CLSNO_NONE, 0);
 
 	    if (status == F_NO_ERROR)
 	    {
@@ -7493,13 +7542,14 @@ static int dosfs_file_shrink(dosfs_volume_t *volume, dosfs_file_t *file)
 #if (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1)
 	if (file->flags & DOSFS_FILE_FLAG_CONTIGUOUS)
 	{
-	    if (file->length >= (DOSFS_FILE_SIZE_MAX & ~volume->cls_mask))
+	    /* Freeing the tail must never increase the requested byte limit. */
+	    if (file->length < (DOSFS_FILE_SIZE_MAX & ~volume->cls_mask))
 	    {
-		file->size = DOSFS_FILE_SIZE_MAX;
-	    }
-	    else
-	    {
-		file->size = (file->length + volume->cls_mask) & ~volume->cls_mask;
+		uint32_t limit = (file->length + volume->cls_mask) & ~volume->cls_mask;
+		if (file->size > limit)
+		{
+		    file->size = limit;
+		}
 	    }
 	}
 #endif /* (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1) */
@@ -7603,6 +7653,15 @@ static int dosfs_file_extend(dosfs_volume_t *volume, dosfs_file_t *file, uint32_
 	    
 	    clsno_l = clsno;
 	    clsno_n = DOSFS_CLSNO_NONE;
+
+	    /* A zero-length file can already own a chain. Its first cluster
+	     * counts towards this extension and is where gap filling starts.
+	     */
+	    if (!length_o && (clsno != DOSFS_CLSNO_NONE))
+	    {
+		clsno_n = clsno;
+		clscnt--;
+	    }
 
 	    if (clscnt)
 	    {
@@ -7888,6 +7947,13 @@ static int dosfs_file_extend(dosfs_volume_t *volume, dosfs_file_t *file, uint32_
 		file->blkno = blkno;
 		file->blkno_e = blkno_e;
 	    }
+	    else
+	    {
+		/* A failed gap fill must not publish uninitialized sectors at close. */
+		file->length = length_o;
+		file->last_clsno = DOSFS_CLSNO_NONE;
+		file->flags &= ~DOSFS_FILE_FLAG_END_OF_CHAIN;
+	    }
 	}
     }
 
@@ -7900,7 +7966,7 @@ static int dosfs_file_extend(dosfs_volume_t *volume, dosfs_file_t *file, uint32_
 }
 
 #if (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1)
-static int dosfs_file_reserve(dosfs_volume_t *volume, dosfs_file_t *file, uint32_t size)
+static int dosfs_file_reserve(dosfs_volume_t *volume, dosfs_file_t *file, uint32_t size, int create)
 {
     int status = F_NO_ERROR;
     dosfs_device_t *device;
@@ -7908,14 +7974,18 @@ static int dosfs_file_reserve(dosfs_volume_t *volume, dosfs_file_t *file, uint32
 
     device = DOSFS_VOLUME_DEVICE(volume);
 
-    uint32_t unit = dosfs_clusters_per_au(volume);
+    uint32_t unit = 0;
 
-    if (!unit)
-    {
-        return F_ERR_NOMOREENTRY;
-    }
     clscnt = DOSFS_SIZE_TO_CLSCNT(size);
-    clscnt = ((clscnt + unit - 1) / unit) * unit;
+    if (!create)
+    {
+        unit = dosfs_clusters_per_au(volume);
+        if (!unit)
+        {
+            return F_ERR_NOMOREENTRY;
+        }
+        clscnt = ((clscnt + unit - 1) / unit) * unit;
+    }
 
 #if (DOSFS_CONFIG_TRANSACTION_SAFE_SUPPORTED == 0)
     status = dosfs_volume_dirty(volume);
@@ -7923,14 +7993,20 @@ static int dosfs_file_reserve(dosfs_volume_t *volume, dosfs_file_t *file, uint32
     if (status == F_NO_ERROR)
 #endif /* (DOSFS_CONFIG_TRANSACTION_SAFE_SUPPORTED == 0) */
     {
-	status = dosfs_cluster_chain_create_contiguous(volume, clscnt, &clsno_a);
+	status = dosfs_cluster_chain_create_contiguous(volume, clscnt, unit, &clsno_a);
 
 	if (status == F_NO_ERROR)
 	{
 	    file->flags |= DOSFS_FILE_FLAG_CONTIGUOUS;
 	    file->size = size;
 	    file->first_clsno = clsno_a;
-	
+
+	    /* A new entry will publish the head directly, without card erase. */
+	    if (create)
+	    {
+		return F_NO_ERROR;
+	    }
+
 	    file->clsno = clsno_a;
 	    file->blkno = DOSFS_CLSNO_TO_BLKNO(clsno_a);
 	    file->blkno_e = file->blkno + volume->cls_blk_size;
@@ -8003,6 +8079,15 @@ static int dosfs_file_open(dosfs_volume_t *volume, const char *filename, uint32_
 	{
 	    status = F_ERR_WRITEPROTECT;
 	}
+#if (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1)
+	else if (size && (mode & DOSFS_FILE_MODE_TRUNCATE) &&
+		 (!dosfs_clusters_per_au(volume) ||
+		  (DOSFS_SIZE_TO_CLSCNT(size) > volume->end_clsno - volume->start_clsno)))
+	{
+	    /* A physically impossible reservation must not truncate an existing file. */
+	    status = F_ERR_NOMOREENTRY;
+	}
+#endif
 	else
 	{
 	    status = dosfs_path_find_directory(volume, filename, &filename, &clsno_d);
@@ -8037,7 +8122,11 @@ static int dosfs_file_open(dosfs_volume_t *volume, const char *filename, uint32_
 		    {
 			if (dir != NULL)
 			{
-			    if (dir->dir_attr & DOSFS_DIR_ATTR_DIRECTORY)
+			    if (mode & DOSFS_FILE_MODE_EXCLUSIVE)
+			    {
+				status = F_ERR_DUPLICATED;
+			    }
+			    else if (dir->dir_attr & DOSFS_DIR_ATTR_DIRECTORY)
 			    {
 				status = F_ERR_INVALIDDIR;
 			    }
@@ -8055,6 +8144,7 @@ static int dosfs_file_open(dosfs_volume_t *volume, const char *filename, uint32_
 				}
 #endif /* (DOSFS_CONFIG_VFAT_SUPPORTED == 1) */
 
+				clsno = dosfs_path_primary_cluster(volume, clsno);
 				file->dir_clsno = clsno;
 				file->dir_index = index;
 				file->length = DOSFS_FTOHL(dir->dir_file_size);
@@ -8090,7 +8180,31 @@ static int dosfs_file_open(dosfs_volume_t *volume, const char *filename, uint32_
 				cdate = 0;
 #endif /* DOSFS_PORT_CORE_TIMEDATE */
 			    
-				status = dosfs_path_create_entry(volume, clsno_d, clsno, index, NULL, 0, DOSFS_CLSNO_NONE, ctime, cdate);
+				file->first_clsno = DOSFS_CLSNO_NONE;
+#if (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1)
+				if (mode & DOSFS_FILE_MODE_PREALLOCATE)
+				{
+				    /* Reserve first, so lack of a run leaves no directory entry. */
+				    status = (index == 0x00010000) ? F_ERR_NOMOREENTRY :
+					dosfs_file_reserve(volume, file, size, TRUE);
+				}
+#endif
+				if (status == F_NO_ERROR)
+				{
+				    status = dosfs_path_create_entry(volume, clsno_d, clsno, index, NULL, 0, file->first_clsno, ctime, cdate);
+
+				    /* The directory may have needed another cluster. Only
+				     * unwind a run known to be unpublished, never on I/O error.
+				     */
+				    if ((status == F_ERR_NOMOREENTRY) && (file->first_clsno != DOSFS_CLSNO_NONE))
+				    {
+					status = dosfs_cluster_chain_destroy(volume, file->first_clsno, DOSFS_CLSNO_FREE);
+					if (status == F_NO_ERROR)
+					{
+					    status = F_ERR_NOMOREENTRY;
+					}
+				    }
+				}
 			    
 				if (status == F_NO_ERROR)
 				{
@@ -8101,10 +8215,10 @@ static int dosfs_file_open(dosfs_volume_t *volume, const char *filename, uint32_
 				    index = (index & 0x0000ffff);
 #endif /* (DOSFS_CONFIG_VFAT_SUPPORTED == 1) */
 
+				    clsno = dosfs_path_primary_cluster(volume, clsno);
 				    file->dir_clsno = clsno;
 				    file->dir_index = index;
 				    file->length = 0;
-				    file->first_clsno = DOSFS_CLSNO_NONE;
 				}
 			    }
 			    else
@@ -8170,12 +8284,12 @@ static int dosfs_file_open(dosfs_volume_t *volume, const char *filename, uint32_
 				}
 
 #if (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1)
-				if ((status == F_NO_ERROR) && size)
+				if ((status == F_NO_ERROR) && size && !(mode & DOSFS_FILE_MODE_PREALLOCATE))
 				{
 				    if (file->first_clsno == DOSFS_CLSNO_NONE)
 				    {
 					status = (mode & DOSFS_FILE_MODE_WRITE)
-					    ? dosfs_file_reserve(volume, file, size) : F_ERR_ACCESSDENIED;
+					    ? dosfs_file_reserve(volume, file, size, FALSE) : F_ERR_ACCESSDENIED;
 				    }
 				    else
 				    {
@@ -8224,7 +8338,8 @@ static int dosfs_file_open(dosfs_volume_t *volume, const char *filename, uint32_
 					        (unit && (clscnt == ((needed + unit - 1) / unit) * unit))))
 					    {
 						file->flags |= (DOSFS_FILE_FLAG_CONTIGUOUS | DOSFS_FILE_FLAG_END_OF_CHAIN);
-						file->last_clsno = file->first_clsno + clscnt - 1;
+						file->last_clsno = file->length ?
+						    file->first_clsno + DOSFS_OFFSET_TO_CLSCNT(file->length - 1) : DOSFS_CLSNO_NONE;
 						file->size = size;
 					    }
 					    else
@@ -8249,7 +8364,7 @@ static int dosfs_file_open(dosfs_volume_t *volume, const char *filename, uint32_
 					file->data_cache.blkno = DOSFS_BLKNO_INVALID;
 #endif /* (DOSFS_CONFIG_FILE_DATA_CACHE == 1) */
 
-					file->mode = mode;
+					file->mode = mode & ~DOSFS_FILE_MODE_EXCLUSIVE;
 				    }
 				}
 			    }
@@ -9980,7 +10095,7 @@ int f_rename(const char *filename, const char *newname)
 			    }
 			    else
 			    {
-				if (dosfs_file_enumerate(volume, NULL, clsno_o, index_o))
+				if (dosfs_file_is_open(volume, clsno_o, index_o))
 				{
 				    status = F_ERR_LOCKED;
 				}
@@ -10167,7 +10282,7 @@ int f_move(const char *filename, const char *newname)
 			    }
 			    else
 			    {
-				if (dosfs_file_enumerate(volume, NULL, clsno_o, index_o))
+				if (dosfs_file_is_open(volume, clsno_o, index_o))
 				{
 				    status = F_ERR_LOCKED;
 				}
@@ -10361,7 +10476,7 @@ int f_delete(const char *filename)
 		}
 		else
 		{
-		    if (dosfs_file_enumerate(volume, NULL, clsno, index))
+		    if (dosfs_file_is_open(volume, clsno, index))
 		    {
 			status = F_ERR_LOCKED;
 		    }
@@ -10662,13 +10777,38 @@ int f_getattr(const char *filename, unsigned char *p_attr)
 }
 
 
+static F_FILE *dosfs_open_path(const char *filename, uint32_t mode, uint32_t size)
+{
+    dosfs_volume_t *volume = DOSFS_PATH_VOLUME(filename);
+    dosfs_file_t *file = NULL;
+    int status = dosfs_volume_lock(volume);
+
+    if (status == F_NO_ERROR)
+    {
+        status = dosfs_file_open(volume, filename, mode, size, &file);
+        status = dosfs_volume_unlock(volume, status);
+    }
+    return (status == F_NO_ERROR) ? file : NULL;
+}
+
+#if (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1)
+F_FILE * f_open_preallocated(const char *filename, uint32_t capacity)
+{
+    if (!filename || !capacity)
+    {
+        return NULL;
+    }
+
+    return dosfs_open_path(filename, DOSFS_FILE_MODE_READ | DOSFS_FILE_MODE_WRITE |
+                           DOSFS_FILE_MODE_CREATE | DOSFS_FILE_MODE_EXCLUSIVE | DOSFS_FILE_MODE_PREALLOCATE, capacity);
+}
+#endif
+
 F_FILE * f_open(const char *filename, const char *type)
 {
     int status = F_NO_ERROR;
     int c;
-    dosfs_file_t *file = NULL;
     uint32_t mode, size;
-    dosfs_volume_t *volume;
 
     mode = 0;
     size = 0;
@@ -10697,6 +10837,18 @@ F_FILE * f_open(const char *filename, const char *type)
 		    mode |= (DOSFS_FILE_MODE_READ | DOSFS_FILE_MODE_WRITE);
 		    type++;
 		}
+
+		/* Exclusive creation is valid only for w. Accept both w+x and wx+. */
+		if ((c == 'w') && (*type == 'x'))
+		{
+		    mode = (mode & ~DOSFS_FILE_MODE_TRUNCATE) | DOSFS_FILE_MODE_EXCLUSIVE;
+		    type++;
+		    if ((*type == '+') && !(mode & DOSFS_FILE_MODE_READ))
+		    {
+			mode |= DOSFS_FILE_MODE_READ;
+			type++;
+		    }
+		}
 	    }
 	    else
 	    {
@@ -10712,46 +10864,24 @@ F_FILE * f_open(const char *filename, const char *type)
 	    mode |= DOSFS_FILE_MODE_RANDOM;
 	}
 #if (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1)
-	else if ((c == ',') && (*type != '\0'))
+	else if ((c == ',') && (*type != '\0') && !(mode & DOSFS_FILE_MODE_EXCLUSIVE))
 	{
-	    /* ",<size>". Make sure that <size> does not overflow
-	     * DOSFS_FILE_SIZE_MAX.
+	    /* Validate the entire byte limit before opening (and possibly
+	     * truncating) a file. Zero must not become an unlimited write.
 	     */
-	    while ((status == F_NO_ERROR) && (*type != '\0'))
+	    while (*type)
 	    {
-		c = *type++;
-
-		if ((c >= '0') && (c <= '9'))
-		{
-		    if (size >= (DOSFS_FILE_SIZE_MAX / 10u))
-		    {
-			size = DOSFS_FILE_SIZE_MAX;
-		    }
-		    else
-		    {
-			size = size * 10u;
-
-			if (size >= (DOSFS_FILE_SIZE_MAX - (c - '0')))
-			{
-			    size = DOSFS_FILE_SIZE_MAX;
-			}
-			else
-			{
-			    size += (c - '0');
-			}
-		    }
-		}
-		else if (*type == '\0')
-		{
-		    if (size >= DOSFS_FILE_SIZE_MAX)
-		    {
-			size = DOSFS_FILE_SIZE_MAX;
-		    }
-		}
-		else
+		uint32_t digit = (uint32_t)(*type++ - '0');
+		if ((digit > 9) || (size > (DOSFS_FILE_SIZE_MAX - digit) / 10u))
 		{
 		    status = F_ERR_NOTUSEABLE;
+		    break;
 		}
+		size = size * 10u + digit;
+	    }
+	    if (!size)
+	    {
+		status = F_ERR_NOTUSEABLE;
 	    }
 	}
 #endif /* (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1) */
@@ -10761,25 +10891,8 @@ F_FILE * f_open(const char *filename, const char *type)
 	}
     }
 
-    if ((status == F_NO_ERROR) && (mode & (DOSFS_FILE_MODE_READ | DOSFS_FILE_MODE_WRITE)))
-    {
-	volume = DOSFS_PATH_VOLUME(filename);
-      
-        status = dosfs_volume_lock(volume);
-    
-        if (status == F_NO_ERROR)
-        {
-	    status = dosfs_file_open(volume, filename, mode, size, &file);
-
-	    status = dosfs_volume_unlock(volume, status);
-        }
-    }
-    else
-    {
-        status = F_ERR_NOTUSEABLE;
-    }
-
-    return (status == F_NO_ERROR) ? file : NULL;
+    return ((status == F_NO_ERROR) && (mode & (DOSFS_FILE_MODE_READ | DOSFS_FILE_MODE_WRITE)))
+        ? dosfs_open_path(filename, mode, size) : NULL;
 }
 
 int f_close(F_FILE *file)
@@ -11082,6 +11195,11 @@ int f_rewind(F_FILE *file)
     if (!file || !file->mode)
     {
         status = F_ERR_NOTOPEN;
+    }
+    else if ((file->mode & DOSFS_FILE_MODE_PREALLOCATE) && (file->status != F_NO_ERROR))
+    {
+        /* Do not clear an error that prevents publishing an unwritten tail. */
+        status = file->status;
     }
     else
     {

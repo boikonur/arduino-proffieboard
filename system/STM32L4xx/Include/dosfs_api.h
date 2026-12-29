@@ -137,7 +137,7 @@ typedef struct {
 #if (DOSFS_CONFIG_VFAT_SUPPORTED == 0)
     char           find_pattern[F_MAXNAME+F_MAXEXT];
 #else /* (DOSFS_CONFIG_VFAT_SUPPORTED == 0) */
-    char           find_pattern[F_MAXLNAME];
+    char           find_pattern[F_MAXPATH];             /* include the terminating NUL */
 #endif /* (DOSFS_CONFIG_VFAT_SUPPORTED == 0) */
     uint32_t       find_clsno;
     uint32_t       find_index;
@@ -192,7 +192,17 @@ extern int     f_setattr(const char *filename, unsigned char attr);
 extern int     f_getattr(const char *filename, unsigned char *p_attr);
 extern int     f_stat(const char *filename, F_STAT *stat);
 
+/* Use wx (write only) or w+x / wx+ (read/write) to create only if absent.
+ * These modes use ordinary allocation and do not accept a ,size suffix.
+ */
 extern F_FILE *f_open(const char *filename, const char *type);
+#if (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1)
+/* Exclusively create a contiguous read/write file without a card erase.
+ * Length starts at zero. Seek only within written data, up to EOF.
+ * The byte limit applies to this handle. Close on error.
+ */
+extern F_FILE *f_open_preallocated(const char *filename, uint32_t capacity);
+#endif
 extern int     f_close(F_FILE *file);
 extern int     f_flush(F_FILE *file);
 extern long    f_write(const void *buffer, long size, long count, F_FILE *file);
