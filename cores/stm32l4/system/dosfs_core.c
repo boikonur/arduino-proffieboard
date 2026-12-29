@@ -7453,6 +7453,20 @@ static int dosfs_file_shrink(dosfs_volume_t *volume, dosfs_file_t *file)
 {
     int status = F_NO_ERROR;
 
+    /* A subsequent failed write leaves a no-erase reservation at its last
+     * published length. Shorten that length before releasing the tail.
+     */
+    if ((file->mode & DOSFS_FILE_MODE_PREALLOCATE) && file->position)
+    {
+        file->length = file->position;
+        file->flags |= DOSFS_FILE_FLAG_DIR_MODIFIED;
+        status = dosfs_file_flush(volume, file, FALSE);
+        if (status != F_NO_ERROR)
+        {
+            return status;
+        }
+    }
+
     if (file->position == 0)
     {
 	if (file->first_clsno != DOSFS_CLSNO_NONE)
@@ -7551,6 +7565,13 @@ static int dosfs_file_shrink(dosfs_volume_t *volume, dosfs_file_t *file)
 		    file->size = limit;
 		}
 	    }
+#if (DOSFS_CONFIG_TRANSACTION_SAFE_SUPPORTED == 0)
+	    /* A later data error can suppress the usual close-time FAT flush. */
+	    if (file->mode & DOSFS_FILE_MODE_PREALLOCATE)
+	    {
+		status = dosfs_fat_cache_flush(volume);
+	    }
+#endif
 	}
 #endif /* (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1) */
     }
@@ -8328,8 +8349,8 @@ static int dosfs_file_open(dosfs_volume_t *volume, const char *filename, uint32_
 
 					if (status == F_NO_ERROR)
 					{
-					    /* A new reservation rounds its physical chain up to
-					     * a whole AU. Keep the requested byte limit on reopen.
+					    /* Legacy erase-backed reservations round up to a
+					     * whole AU. Keep the requested byte limit on reopen.
 					     */
 					    uint32_t needed = DOSFS_SIZE_TO_CLSCNT(size);
 					    uint32_t unit = dosfs_clusters_per_au(volume);
@@ -8475,6 +8496,18 @@ static int dosfs_file_read(dosfs_volume_t *volume, dosfs_file_t *file, uint8_t *
 
     if (count != 0)
     {
+        /* The card may only report a failed write on the next transfer.
+         * Check it before a read can return old sectors from a reservation.
+         */
+        if ((file->mode & DOSFS_FILE_MODE_PREALLOCATE) && (file->flags & DOSFS_FILE_FLAG_DATA_MODIFIED))
+        {
+            status = dosfs_file_flush(volume, file, FALSE);
+            if (status != F_NO_ERROR)
+            {
+                return status;
+            }
+        }
+
 	total = count;
 
         position = file->position;
@@ -11196,10 +11229,14 @@ int f_rewind(F_FILE *file)
     {
         status = F_ERR_NOTOPEN;
     }
-    else if ((file->mode & DOSFS_FILE_MODE_PREALLOCATE) && (file->status != F_NO_ERROR))
+    else if (file->mode & DOSFS_FILE_MODE_PREALLOCATE)
     {
-        /* Do not clear an error that prevents publishing an unwritten tail. */
-        status = file->status;
+        /* Preserve errors, including those delivered asynchronously at sync. */
+        status = f_flush(file);
+        if (status == F_NO_ERROR)
+        {
+            status = f_seek(file, 0, F_SEEK_SET);
+        }
     }
     else
     {
