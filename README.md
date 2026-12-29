@@ -1,12 +1,10 @@
 # Arduino core for [Proffieboard](https://fredrik.hubbe.net/lightsaber/v6/)
 
-This fork supports three boards. The Arduino board IDs and `PROFFIEBOARD_VERSION` values are unchanged.
-
-| Board | Arduino board ID | MCU | SD card setting for ProffieOS |
-| --- | --- | --- | --- |
-| Proffieboard V1 | `Proffieboard-L433CC` | STM32L433CC | SPI |
-| Proffieboard V2 | `ProffieboardV2-L433CC` | STM32L433CC | SPI |
-| Proffieboard V3 | `ProffieboardV3-L452RE` | STM32L452RE | SDIO High Speed (`dosfs=sdmmc1`) |
+| Board | MCU | SD card setting for ProffieOS |
+| --- | --- | --- |
+| Proffieboard V1 | STM32L433CC | SPI |
+| Proffieboard V2 | STM32L433CC | SPI |
+| Proffieboard V3 | STM32L452RE | SDIO High Speed (`dosfs=sdmmc1`) |
 
 Sketches can use `PROFFIEBOARD_VERSION` (1, 2 or 3) or the board-specific
 `ARDUINO_PROFFIEBOARD_V1`, `ARDUINO_PROFFIEBOARD_V2` and `ARDUINO_PROFFIEBOARD_V3` macros.
