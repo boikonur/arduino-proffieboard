@@ -92,12 +92,17 @@ struct __attribute__((packed)) WebUSBLandingPage {
   char url[LEN];
 };
 
-// For internal use
-#define SetWebUSBLandingPage2(HTTPS, STR, ATTRS)				\
-WebUSBLandingPage<sizeof(STR)> WEBUSB_landingpage ATTRS = { sizeof(STR) - sizeof("") + 3, 3, HTTPS, STR }
+// Override a function with a stable type, even when the two URL lengths differ.
+#define SetWebUSBLandingPage2(HTTPS, STR, ATTRS)                           \
+extern "C" ATTRS const uint8_t *WebUSB_GetLandingPage() {                  \
+  static const WebUSBLandingPage<sizeof(STR)> page = {                    \
+    sizeof(STR) - 1 + 3, 3, HTTPS, STR                                    \
+  };                                                                       \
+  return reinterpret_cast<const uint8_t *>(&page);                         \
+}
 
-// Use this one
-#define SetWebUSBLandingPage(HTTPS, STR)  SetWebUsbLandingPate2(HTTPS,STR,ATTRS)
+// Use at file scope. Omit the scheme from STR for HTTP (0) or HTTPS (1).
+#define SetWebUSBLandingPage(HTTPS, STR) SetWebUSBLandingPage2(HTTPS, STR, )
 
 #endif
 
