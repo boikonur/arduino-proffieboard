@@ -1,20 +1,38 @@
-# Arduino Plugin for [Proffieboard](https://fredrik.hubbe.net/lightsaber/v6/)
+# Proffieboard for Arduino IDE
 
-## Installing
+Use this package to upload ProffieOS to a V1, V2 or V3 lightsaber board.
+[Recent changes](CHANGELOG.md) · [Uploader options](#uploader-options)
 
-See the [ProffieOS Documentation](https://pod.hubbe.net/proffieboard-setup.html)
+## 🚀 Upload to your saber
 
-## Alternative installation method for developers
+Before you start, check which board version you have and use a USB cable that supports data.
+[First-time setup and USB drivers](https://pod.hubbe.net/proffieboard-setup.html) · [Install this fork](TECHNICAL.md#using-this-fork)
 
- 1. ```cd <SKETCHBOOK>```, where ```<SKETCHBOOK>``` is your Arduino Sketch folder:
-  * OS X: ```~/Documents/Arduino```
-  * Linux: ```~/Arduino```
-  * Windows: ```~/Documents/Arduino```
- 2. Create a folder named ```hardware```, if it does not exist, and change directories to it
- 3. Clone this repo: ```git clone https://github.com/profezzorn/arduino-proffieboard.git profezzorn/stm32l4```
- 4. Restart the Arduino IDE
- 5. Make sure you install any drivers you need from the instructions at the top.
+1. Open `ProffieOS.ino` in Arduino IDE. Check that the selected configuration is for your saber.
+2. Connect your board. Under **Tools → Board**, select your Proffieboard version.
+3. Under **Tools → Port**, choose the port that appeared when you plugged in the board.
+4. On Windows with V3, choose **Tools → Uploader → Proffie Fast**. For other boards or operating systems, keep the defaults.
+5. Click **Upload** (→). Wait for Arduino to confirm success and the board to reconnect before unplugging it.
 
-## Credits
+## Uploader options
 
-This core is based on the [Arduino STM32L4 Core](https://github.com/GrumpyOldPizza/arduino-STM32L4). For now, the boards from the original core are still supported by this core.
+On **Windows with Proffieboard V3**, open **Tools → Uploader**.
+
+| Option | When to use it |
+| --- | --- |
+| **Proffie Fast** | Start here. This is the fastest option and the V3 default. |
+| **Proffie Default** | Try this if Fast stalls or fails. It gives the board more time between steps. |
+| **Original dfu-util 0.9** | Switch back to the original uploader if you still have trouble. |
+
+## Optional watchdog
+
+On V1, V2 and V3, **Tools → Watchdog** defaults to **Disabled**. Select **4, 8, 16 or 32 seconds** before building and uploading. The core starts the watchdog after `setup()` returns and feeds it after each completed `loop()` and serial dispatch. ProffieOS needs no edits or manual feed calls.
+
+Choose a timeout longer than your slowest normal operation. A long pause or sleep can restart the board, including during a file write. Leave it disabled if you are unsure. [Watchdog details and manual control](TECHNICAL.md#watchdog)
+
+## 🔧 If you get stuck
+
+- **No port appears?** Try another USB data cable and check the [USB drivers](https://pod.hubbe.net/proffieboard-setup.html).
+- **Missing Uploader on Windows V3?** Click **Tools → Reload Board Data** and select V3 from this fork again.
+
+[Technical guide for developers](TECHNICAL.md)
