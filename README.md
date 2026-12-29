@@ -54,7 +54,8 @@ V1 and V2 share the STM32L433 library. V3 uses the STM32L452 library.
 
 Use the [test strategy](tests/STRATEGY.md) to select checks and the [test cases](tests/CASES.md)
 for procedures and expected results. The [runner guide](tests/README.md) explains how to
-build and inspect images without uploading them.
+build and inspect images without uploading them. See the [maintenance review](MAINTENANCE.md) for
+the verified fixes, release blockers and next investigations.
 
 ## Credits
 
