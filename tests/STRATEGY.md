@@ -9,8 +9,8 @@ Start with the [case book](CASES.md). Use the [runner guide](README.md) to repro
 | Board menu, recipe, packaging or toolchain | PKG-01 through PKG-04, IMG-01, HOST-01 through HOST-03 | Install from the staged package on a clean host. Run HW-01 and HW-02. |
 | Linker, vector, flash, startup or power | IMG-01 through IMG-03 | HW-01 and HW-03 on both MCU families, then each affected revision |
 | SD, DOSFS, DMA, clocks or USB mass storage | SD-01 through SD-04, PKG-02 | HW-04 on both V3 speeds and the SPI boards |
-| USB or serial | IO-01 through IO-03, IO-09 and IO-10, HOST-01 | HW-02 with each affected USB profile |
-| Pin mapping, peripherals or Arduino libraries | IO-04 through IO-08, IO-11, IMG-03, PKG-04 | HW-05 and affected bus checks with independent capture |
+| USB or serial | IO-01 through IO-03, IO-09, IO-10, IO-12 through IO-14, HOST-01 | HW-02 with each affected USB profile |
+| Pin mapping, peripherals or Arduino libraries | IO-04 through IO-08, IO-11, IO-15, IMG-03, PKG-04 | HW-05 and affected bus checks with independent capture |
 | Downstream application | PKG-02, IMG-01 | HW-04 with a board-specific bench configuration |
 
 **Priority 0** covers wrong-target writes, image placement, boot failure, silent data loss and permanent stalls. Stop promotion on a failure. **Priority 1** covers functional regressions in supported configurations. Fix or record an explicit release decision with impact and workaround. Run the unmodified baseline and candidate with identical inputs. A known failure stays a failure until the same case passes on the candidate.

@@ -394,11 +394,11 @@ void TwoWire::EventCallback(uint32_t events)
 	    if(_receiveCallback) {
 		(*_receiveCallback)(_rx_write);
 	    }
-      
-	    stm32l4_i2c_service(_i2c, &_rx_data[0], BUFFER_LENGTH);
 	}
-    
-	if (events & I2C_EVENT_RECEIVE_REQUEST) {
+
+	// Arm the single Wire buffer only at the address match. Decline
+	// mid-message refills so the first BUFFER_LENGTH bytes stay intact.
+	if ((events & I2C_EVENT_RECEIVE_REQUEST) && !stm32l4_i2c_count(_i2c)) {
 	    stm32l4_i2c_service(_i2c, &_rx_data[0], BUFFER_LENGTH);
 	}
     

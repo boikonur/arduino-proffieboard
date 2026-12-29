@@ -27,6 +27,7 @@
 
 /* Includes ------------------------------------------------------------------*/
 #include "usbd_core.h"
+#include <stdbool.h>
 
 /** @addtogroup STM32_USBD_DEVICE_LIBRARY
 * @{
@@ -282,6 +283,16 @@ USBD_StatusTypeDef USBD_LL_SetupStage(USBD_HandleTypeDef *pdev, uint8_t *psetup)
   return USBD_OK;  
 }
 
+/* A completed data transaction can be latched at the suspend boundary.
+ * Deliver the final packet to its configured owner even if the wakeup
+ * interrupt arrives later. Reset and disconnect invalidate that owner. */
+static bool USBD_HasDataEndpoints(const USBD_HandleTypeDef *pdev)
+{
+  return (pdev->dev_state == USBD_STATE_CONFIGURED) ||
+         ((pdev->dev_state == USBD_STATE_SUSPENDED) &&
+          (pdev->dev_old_state == USBD_STATE_CONFIGURED));
+}
+
 /**
 * @brief  USBD_DataOutStage 
 *         Handle data OUT stage
@@ -318,8 +329,7 @@ USBD_StatusTypeDef USBD_LL_DataOutStage(USBD_HandleTypeDef *pdev , uint8_t epnum
       }
     }
   }
-  else if((pdev->pClass->DataOut != NULL)&&
-          (pdev->dev_state == USBD_STATE_CONFIGURED))
+  else if (USBD_HasDataEndpoints(pdev) && (pdev->pClass->DataOut != NULL))
   {
     pdev->pClass->DataOut(pdev, epnum); 
   }  
@@ -390,8 +400,7 @@ USBD_StatusTypeDef USBD_LL_DataInStage(USBD_HandleTypeDef *pdev ,uint8_t epnum, 
       pdev->dev_test_mode = 0;
     }
   }
-  else if((pdev->pClass->DataIn != NULL)&& 
-          (pdev->dev_state == USBD_STATE_CONFIGURED))
+  else if (USBD_HasDataEndpoints(pdev) && (pdev->pClass->DataIn != NULL))
   {
     pdev->pClass->DataIn(pdev, epnum); 
   }  

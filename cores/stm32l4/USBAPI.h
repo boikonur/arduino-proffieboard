@@ -175,7 +175,11 @@ public:
     // STM32L4 EXTENSTION: non-blocking multi-byte read
     size_t read(uint8_t *buffer, size_t size);
 
-    // STM32L4 EXTENSTION: asynchronous write with callback
+    // An accepted asynchronous write borrows the buffer until the release
+    // callback. Suspend pauses it. Completion, reset, end or a failed queued
+    // submission release it once. Release does not guarantee delivery.
+    // Keep callbacks short and IRQ-safe. If PendSV is full the callback
+    // runs directly in the context that releases the buffer.
     bool write(const uint8_t *buffer, size_t size, void(*callback)(void));
     bool done(void);
 
@@ -188,6 +192,7 @@ public:
 protected:
     struct  _stm32l4_usbd_cdc_t _usbd_cdc;
     bool _blocking;
+    volatile uint8_t _tx_session;
     uint8_t _rx_data[CDC_RX_BUFFER_SIZE];
     uint8_t _tx_data[CDC_TX_BUFFER_SIZE];
     volatile uint16_t _tx_write;
@@ -203,6 +208,10 @@ protected:
     void (*_completionCallback)(void);
     void (*_receiveCallback)(void);
 
+    bool startTransmit();
+    using Completion = void (*)(void);
+    Completion clearTransmit();
+    static void releaseBuffer(Completion callback);
     static void _event_callback(void *context, uint32_t events);
     void EventCallback(uint32_t events);
 };

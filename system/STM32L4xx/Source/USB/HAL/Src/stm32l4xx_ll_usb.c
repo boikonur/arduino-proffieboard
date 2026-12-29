@@ -2294,19 +2294,17 @@ HAL_StatusTypeDef USB_DeActivateRemoteWakeup(USB_TypeDef *USBx)
   */
 void USB_WritePMA(USB_TypeDef *USBx, uint8_t *pbUsrBuf, uint16_t wPMABufAddr, uint16_t wNBytes)
 {
-  uint32_t n = (wNBytes + 1) >> 1;
-  uint32_t i;
-  uint16_t temp1, temp2;
-  uint16_t *pdwVal;
-  pdwVal = (uint16_t *)(wPMABufAddr + (uint32_t)USBx + 0x400);
-
-  for (i = n; i != 0; i--)
+  /* PMA accesses are halfwords. The caller owns exactly wNBytes. */
+  volatile uint16_t *pma = (volatile uint16_t *)((uint32_t)USBx + 0x400 + wPMABufAddr);
+  while (wNBytes >= 2)
   {
-    temp1 = (uint16_t) * pbUsrBuf;
-    pbUsrBuf++;
-    temp2 = temp1 | (uint16_t) * pbUsrBuf << 8;
-    *pdwVal++ = temp2;
-    pbUsrBuf++;
+    *pma++ = (uint16_t)pbUsrBuf[0] | ((uint16_t)pbUsrBuf[1] << 8);
+    pbUsrBuf += 2;
+    wNBytes -= 2;
+  }
+  if (wNBytes)
+  {
+    *pma = *pbUsrBuf;
   }
 }
 
@@ -2320,14 +2318,19 @@ void USB_WritePMA(USB_TypeDef *USBx, uint8_t *pbUsrBuf, uint16_t wPMABufAddr, ui
   */
 void USB_ReadPMA(USB_TypeDef *USBx, uint8_t *pbUsrBuf, uint16_t wPMABufAddr, uint16_t wNBytes)
 {
-  uint32_t n = (wNBytes + 1) >> 1;
-  uint32_t i;
-  uint16_t *pdwVal;
-  pdwVal = (uint16_t *)(wPMABufAddr + (uint32_t)USBx + 0x400);
-  for (i = n; i != 0; i--)
+  /* PMA accesses are halfwords. The caller owns exactly wNBytes. */
+  volatile uint16_t *pma = (volatile uint16_t *)((uint32_t)USBx + 0x400 + wPMABufAddr);
+  while (wNBytes >= 2)
   {
-    *(uint16_t*)pbUsrBuf++ = *pdwVal++;
-    pbUsrBuf++;
+    uint16_t data = *pma++;
+    pbUsrBuf[0] = (uint8_t)data;
+    pbUsrBuf[1] = (uint8_t)(data >> 8);
+    pbUsrBuf += 2;
+    wNBytes -= 2;
+  }
+  if (wNBytes)
+  {
+    *pbUsrBuf = (uint8_t)*pma;
   }
 }
 #endif /* USB */
