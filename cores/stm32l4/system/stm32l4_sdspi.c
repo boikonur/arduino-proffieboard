@@ -1022,6 +1022,19 @@ static int stm32l4_sdspi_read_stop(stm32l4_sdspi_t *sdspi)
     return status;
 }
 
+/* Another file can finish this write and retry its own operation.
+ * Keep the first error on the writer as well as returning it for recovery.
+ */
+static void stm32l4_sdspi_write_complete(stm32l4_sdspi_t *sdspi, int status)
+{
+    if ((status != F_NO_ERROR) && (sdspi->p_status != NULL) && (*sdspi->p_status == F_NO_ERROR))
+    {
+        *sdspi->p_status = status;
+    }
+
+    sdspi->p_status = NULL;
+}
+
 static int stm32l4_sdspi_write_stop(stm32l4_sdspi_t *sdspi)
 {
     int status = F_NO_ERROR;
@@ -1041,6 +1054,10 @@ static int stm32l4_sdspi_write_stop(stm32l4_sdspi_t *sdspi)
 	stm32l4_sdspi_data(sdspi, 0xff);
 
 	sdspi->state = STM32L4_SDSPI_STATE_WRITE_STOP;
+    }
+    else
+    {
+        stm32l4_sdspi_write_complete(sdspi, status);
     }
 
     return status;
@@ -1098,7 +1115,7 @@ static int stm32l4_sdspi_write_sync(stm32l4_sdspi_t *sdspi)
       STM32L4_SDSPI_STATISTICS_COUNT(sdcard_write_sync_fail);
     }
 
-    sdspi->p_status = NULL;
+    stm32l4_sdspi_write_complete(sdspi, status);
     
     return status;
 }

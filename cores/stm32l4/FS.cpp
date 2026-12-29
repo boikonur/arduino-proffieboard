@@ -78,6 +78,12 @@ int File::peek() {
     return c;
 }
 
+bool File::waitWrite() {
+    if (f_wait_write(_file) != F_NO_ERROR)
+        setWriteError();
+    return !getWriteError();
+}
+
 void File::flush() {
     if (_file && f_flush(_file) != F_NO_ERROR)
         setWriteError();
