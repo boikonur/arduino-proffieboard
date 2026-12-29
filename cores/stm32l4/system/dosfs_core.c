@@ -994,29 +994,15 @@ static int dosfs_volume_read(dosfs_volume_t *volume, uint32_t address, uint8_t *
 {
     int status = F_NO_ERROR;
     dosfs_device_t *device;
-#if (DOSFS_CONFIG_META_DATA_RETRIES != 0)
-    unsigned int retries = DOSFS_CONFIG_META_DATA_RETRIES +1;
-#else /* (DOSFS_CONFIG_META_DATA_RETRIES != 0) */
-    unsigned int retries = 0;
-#endif /* (DOSFS_CONFIG_META_DATA_RETRIES != 0) */
+    unsigned int attempts = DOSFS_CONFIG_META_DATA_RETRIES + 1;
 
     device = DOSFS_VOLUME_DEVICE(volume);
 
     do
     {
-	status = (*device->interface->read)(device->context, address, data, 1, false);
-		
-	if ((status == F_ERR_ONDRIVE) && (retries >= 1))
-	{
-	    status = F_NO_ERROR;
-	    retries--;
-	}
-	else
-	{
-	    retries = 0;
-	}
+	status = (*device->interface->read)(device->context, address, data, 1, !!(volume->flags & DOSFS_VOLUME_FLAG_FAT_SCAN));
     }
-    while ((status == F_NO_ERROR) && retries);
+    while ((status == F_ERR_ONDRIVE) && (--attempts != 0));
 
 #if (DOSFS_CONFIG_MEDIA_FAILURE_SUPPORTED == 1)
     if (status == F_ERR_INVALIDSECTOR)
@@ -1040,29 +1026,15 @@ static int dosfs_volume_write(dosfs_volume_t *volume, uint32_t address, const ui
 {
     int status = F_NO_ERROR;
     dosfs_device_t *device;
-#if (DOSFS_CONFIG_META_DATA_RETRIES != 0)
-    unsigned int retries = DOSFS_CONFIG_META_DATA_RETRIES +1;
-#else /* (DOSFS_CONFIG_META_DATA_RETRIES != 0) */
-    unsigned int retries = 0;
-#endif /* (DOSFS_CONFIG_META_DATA_RETRIES != 0) */
+    unsigned int attempts = DOSFS_CONFIG_META_DATA_RETRIES + 1;
 
     device = DOSFS_VOLUME_DEVICE(volume);
 
     do
     {
 	status = (*device->interface->write)(device->context, address, data, 1, NULL);
-		
-	if ((status == F_ERR_ONDRIVE) && (retries >= 1))
-	{
-	    status = F_NO_ERROR;
-	    retries--;
-	}
-	else
-	{
-	    retries = 0;
-	}
     }
-    while ((status == F_NO_ERROR) && retries);
+    while ((status == F_ERR_ONDRIVE) && (--attempts != 0));
 
 #if (DOSFS_CONFIG_MEDIA_FAILURE_SUPPORTED == 1)
     if (status == F_ERR_INVALIDSECTOR)
@@ -2051,6 +2023,17 @@ static int dosfs_dir_cache_write(dosfs_volume_t *volume)
 
 	    device->lock |= DOSFS_DEVICE_LOCK_MODIFIED;
 	}
+	else
+	{
+	    /* Another file may have triggered this eviction. Preserve the
+	     * error for the writer and discard the uncommitted cache line.
+	     */
+	    if (file->status == F_NO_ERROR)
+	    {
+		file->status = status;
+	    }
+	    volume->dir_cache.blkno = DOSFS_BLKNO_INVALID;
+	}
 
 	/* Unconditionally clean the dirty condition, or
 	 * otherwise the while system would get stuck.
@@ -2143,6 +2126,8 @@ static int dosfs_dir_cache_fill(dosfs_volume_t *volume, uint32_t blkno, int zero
 	}
 	else
 	{
+	    /* A failed transfer can already have replaced part of the block. */
+	    volume->dir_cache.blkno = DOSFS_BLKNO_INVALID;
 	    status = dosfs_volume_read(volume, blkno, volume->dir_cache.data);
 	    
 	    if (status == F_NO_ERROR)
@@ -2642,6 +2627,7 @@ static int dosfs_fat_cache_fill(dosfs_volume_t *volume, uint32_t blkno, dosfs_ca
     {
 	DOSFS_VOLUME_STATISTICS_COUNT(fat_cache_miss);
 
+	volume->fat_cache.blkno = DOSFS_BLKNO_INVALID;
 #if (DOSFS_CONFIG_TRANSACTION_SAFE_SUPPORTED == 1)
 	status = dosfs_map_cache_read(volume, blkno, volume->fat_cache.data);
 #else /* (DOSFS_CONFIG_TRANSACTION_SAFE_SUPPORTED == 1) */
@@ -3356,6 +3342,10 @@ static int dosfs_data_cache_fill(dosfs_volume_t *volume, dosfs_file_t *file, uin
 	}
 	else
 	{
+            /* The shared line no longer belongs to its previous file,
+             * even if the device reports a late CRC error.
+             */
+            volume->dir_cache.blkno = DOSFS_BLKNO_INVALID;
             status = (*device->interface->read)(device->context, blkno, volume->dir_cache.data, 1, !!(file->mode & DOSFS_FILE_MODE_SEQUENTIAL));
 
 #if (DOSFS_CONFIG_MEDIA_FAILURE_SUPPORTED == 1)
@@ -7282,15 +7272,19 @@ static int dosfs_file_seek(dosfs_volume_t *volume, dosfs_file_t *file, uint32_t 
 				}
 				else
 				{
-				    if ((file->position == 0) || (file->position > offset))
+				    /* A backward seek within the current cluster (e.g. peek)
+				     * needs no FAT walk. At an exact cluster boundary
+				     * clsno still identifies the preceding cluster.
+				     */
+				    clscnt = DOSFS_OFFSET_TO_CLSCNT(offset - 1);
+				    if (!file->position || (DOSFS_OFFSET_TO_CLSCNT(file->position - 1) > clscnt))
 				    {
 					clsno = file->first_clsno;
-					clscnt = DOSFS_OFFSET_TO_CLSCNT(offset -1);
 				    }
 				    else
 				    {
 					clsno = file->clsno;
-					clscnt = DOSFS_OFFSET_TO_CLSCNT(offset -1) - DOSFS_OFFSET_TO_CLSCNT(file->position -1);
+					clscnt -= DOSFS_OFFSET_TO_CLSCNT(file->position - 1);
 				    }
 
 				    if (clscnt != 0)
@@ -8088,7 +8082,8 @@ static int dosfs_file_open(dosfs_volume_t *volume, const char *filename, uint32_
 				{
 				    if (file->first_clsno == DOSFS_CLSNO_NONE)
 				    {
-					status = dosfs_file_reserve(volume, file, size);
+					status = (mode & DOSFS_FILE_MODE_WRITE)
+					    ? dosfs_file_reserve(volume, file, size) : F_ERR_ACCESSDENIED;
 				    }
 				    else
 				    {
@@ -8409,7 +8404,7 @@ static int dosfs_file_write(dosfs_volume_t *volume, dosfs_file_t *file, const ui
 {
     int status = F_NO_ERROR;
     dosfs_device_t *device;
-    uint32_t blkno, blkno_e, blkcnt, clsno, offset, position, length, total, size;
+    uint32_t blkno, blkno_e, blkcnt, clsno, offset, position, length, length_o, total, size;
     dosfs_cache_entry_t *entry;
 
     device = DOSFS_VOLUME_DEVICE(volume);
@@ -8453,6 +8448,7 @@ static int dosfs_file_write(dosfs_volume_t *volume, dosfs_file_t *file, const ui
 	    {
 		file->flags |= DOSFS_FILE_FLAG_DATA_MODIFIED;
 
+		length_o = file->length;
 		total  = count;
 		offset = (file->length + DOSFS_BLK_MASK) & ~DOSFS_BLK_MASK;
 		length = file->position + count;
@@ -8707,6 +8703,18 @@ static int dosfs_file_write(dosfs_volume_t *volume, dosfs_file_t *file, const ui
 		    }
 		}
 
+		/* Allocation extends the chain before any data is written.
+		 * On a short write, close must only publish accepted bytes.
+		 * Leave any spare clusters linked for reuse by a later write.
+		 */
+		if ((count != 0) && (file->length > length_o))
+		{
+		    length = (total == count) ? length_o : file->position + (total - count);
+		    file->length = (length > length_o) ? length : length_o;
+		    file->last_clsno = DOSFS_CLSNO_NONE;
+		    file->flags &= ~DOSFS_FILE_FLAG_END_OF_CHAIN;
+		}
+
 		if (total != count)
 		{
 		    device->lock |= DOSFS_DEVICE_LOCK_MODIFIED;
@@ -8889,10 +8897,79 @@ int f_hardformat(int fattype)
 }
 
 
+/* Called with the volume locked. Read through the FAT cache so dirty
+ * entries are visible, keeping adjacent sectors in a single card stream.
+ */
+static int dosfs_count_free(dosfs_volume_t *volume, uint32_t *count)
+{
+    dosfs_device_t *device = DOSFS_VOLUME_DEVICE(volume);
+    uint32_t clsno = 2, free_count = 0;
+    int status = F_NO_ERROR;
+
+    volume->flags |= DOSFS_VOLUME_FLAG_FAT_SCAN;
+
+#if (DOSFS_CONFIG_FAT12_SUPPORTED == 1)
+    if (volume->type == DOSFS_VOLUME_TYPE_FAT12)
+    {
+        /* Packed 12-bit entries can straddle sector boundaries. */
+        while (clsno <= volume->last_clsno)
+        {
+            uint32_t value;
+            status = dosfs_cluster_read_uncached(volume, clsno++, &value);
+            if (status != F_NO_ERROR)
+                break;
+            free_count += (value == DOSFS_CLSNO_FREE);
+        }
+    }
+    else
+#endif
+    {
+        uint32_t blkno = volume->fat1_blkno;
+        uint32_t per_block = DOSFS_BLK_SIZE >> volume->type;
+        uint32_t first = 2;  /* Skip the two reserved entries in sector zero. */
+
+        while (clsno <= volume->last_clsno)
+        {
+            dosfs_cache_entry_t *entry;
+            status = dosfs_fat_cache_read(volume, blkno++, &entry);
+            if (status != F_NO_ERROR)
+                break;
+
+            uint32_t end = first + (volume->last_clsno - clsno + 1);
+            if (end > per_block)
+                end = per_block;
+
+            if (volume->type == DOSFS_VOLUME_TYPE_FAT16)
+            {
+                const uint16_t *fat = (const uint16_t*)(const void*)entry->data;
+                for (uint32_t i = first; i < end; i++)
+                    free_count += (DOSFS_FTOHS(fat[i]) == DOSFS_CLSNO_FREE);
+            }
+            else
+            {
+                const uint32_t *fat = (const uint32_t*)(const void*)entry->data;
+                for (uint32_t i = first; i < end; i++)
+                    free_count += ((DOSFS_FTOHL(fat[i]) & 0x0fffffff) == DOSFS_CLSNO_FREE);
+            }
+
+            clsno += end - first;
+            first = 0;
+        }
+    }
+
+    volume->flags &= ~DOSFS_VOLUME_FLAG_FAT_SCAN;
+    int sync_status = (*device->interface->sync)(device->context, true);
+    if (status != F_NO_ERROR)
+        return status;
+    if (sync_status == F_NO_ERROR)
+        *count = free_count;
+    return sync_status;
+}
+
 int f_getfreespace(F_SPACE *pspace)
 {
     int status = F_NO_ERROR;
-    uint32_t clsno, clsno_e, clscnt_total, clscnt_free, clsdata;
+    uint32_t clscnt_total, clscnt_free;
     dosfs_volume_t *volume;
 
     volume = DOSFS_DEFAULT_VOLUME();
@@ -8911,22 +8988,7 @@ int f_getfreespace(F_SPACE *pspace)
 #endif /* (DOSFS_CONFIG_FSINFO_SUPPORTED == 1) */
 	{
 	    clscnt_total = volume->last_clsno - 1;
-	    clscnt_free = 0;
-
-	    for (clsno = 2, clsno_e = volume->last_clsno; ((status == F_NO_ERROR) && (clsno <= clsno_e)); clsno++)
-	    {
-		/* Bypass cluster cache on read while scanning.
-		 */
-		status = dosfs_cluster_read_uncached(volume, clsno, &clsdata);
-		
-		if (status == F_NO_ERROR)
-		{
-		    if (clsdata == DOSFS_CLSNO_FREE)
-		    {
-			clscnt_free++;
-		    }
-		}
-	    }
+	    status = dosfs_count_free(volume, &clscnt_free);
 
 #if (DOSFS_CONFIG_FSINFO_SUPPORTED == 1)
 	    if (status == F_NO_ERROR)
@@ -10917,7 +10979,14 @@ int f_putc(int c, F_FILE *file)
 		entry = &volume->dir_cache;
 #endif /* (DOSFS_CONFIG_FILE_DATA_CACHE) */
 
-		if ((entry->blkno == file->blkno) && ((file->mode & DOSFS_FILE_MODE_APPEND) ? (file->position == file->length) : (file->position <= file->length)))
+		/* At a cluster boundary the next physical sector can belong
+		 * to another file. Resolve the chain via dosfs_file_write().
+		 */
+		if ((entry->blkno == file->blkno) && (file->blkno < file->blkno_e) &&
+#if (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1)
+		    (!(file->flags & DOSFS_FILE_FLAG_CONTIGUOUS) || (file->position < file->size)) &&
+#endif
+		    ((file->mode & DOSFS_FILE_MODE_APPEND) ? (file->position == file->length) : (file->position <= file->length)))
 		{
 		    file->flags |= DOSFS_FILE_FLAG_DATA_MODIFIED;
 
@@ -11000,7 +11069,8 @@ int f_getc(F_FILE *file)
 		entry = &volume->dir_cache;
 #endif /* (DOSFS_CONFIG_FILE_DATA_CACHE) */
 		    
-		if ((entry->blkno == file->blkno) && (file->position < file->length))
+		/* As for f_putc(), a new cluster requires a chain lookup. */
+		if ((entry->blkno == file->blkno) && (file->blkno < file->blkno_e) && (file->position < file->length))
 		{
 		    result = *(entry->data + (file->position & DOSFS_BLK_MASK));
 			
@@ -11042,6 +11112,10 @@ int f_seteof(F_FILE *file)
     if (!file || !file->mode)
     {
         status = F_ERR_NOTOPEN;
+    }
+    else if (!(file->mode & DOSFS_FILE_MODE_WRITE))
+    {
+        status = F_ERR_ACCESSDENIED;
     }
     else
     {

@@ -47,7 +47,7 @@ typedef struct _dosfs_volume_t        dosfs_volume_t;
 
 #if (DOSFS_CONFIG_VFAT_SUPPORTED == 0)
 
-typedef int (*dosfs_find_callback_t)(dosfs_volume_t *volume, void *private, dosfs_dir_t *dir);
+typedef int (*dosfs_find_callback_t)(dosfs_volume_t *volume, void *context, dosfs_dir_t *dir);
 
 #else /* (DOSFS_CONFIG_VFAT_SUPPORTED == 0) */
 
@@ -56,7 +56,7 @@ typedef int (*dosfs_find_callback_t)(dosfs_volume_t *volume, void *private, dosf
 #define DOSFS_LDIR_SEQUENCE_LAST             0x20
 #define DOSFS_LDIR_SEQUENCE_INDEX            0x1f
 
-typedef int (*dosfs_find_callback_t)(dosfs_volume_t *volume, void *private, dosfs_dir_t *dir, unsigned sequence);
+typedef int (*dosfs_find_callback_t)(dosfs_volume_t *volume, void *context, dosfs_dir_t *dir, unsigned sequence);
 
 #if (DOSFS_CONFIG_UTF8_SUPPORTED == 0)
 typedef uint8_t dosfs_unicode_t;
@@ -402,6 +402,7 @@ struct _dosfs_cluster_entry_t {
 #define DOSFS_VOLUME_FLAG_MOUNTED_DIRTY      0x0080
 #endif /* (DOSFS_CONFIG_VOLUME_DIRTY_SUPPORTED == 1) */
 #define DOSFS_VOLUME_FLAG_WRITE_PROTECTED    0x0100
+#define DOSFS_VOLUME_FLAG_FAT_SCAN           0x0200
 
 struct _dosfs_volume_t {
     uint8_t                 state;

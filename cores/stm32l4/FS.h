@@ -87,6 +87,15 @@ struct FSInfo {
     size_t maxPathLength;
 };
 
+struct FSInfo64 {
+    uint64_t totalBytes;
+    uint64_t usedBytes;
+    size_t blockSize;
+    size_t pageSize;
+    size_t maxOpenFiles;
+    size_t maxPathLength;
+};
+
 class FS
 {
 public:
@@ -97,7 +106,9 @@ public:
 
     bool check();
     bool format();
+    // info() returns false if the byte counts do not fit in size_t.
     bool info(FSInfo& info);
+    bool info64(FSInfo64& info);
 
     File open(const char* path, const char* mode);
     File open(const String& path, const char* mode);
