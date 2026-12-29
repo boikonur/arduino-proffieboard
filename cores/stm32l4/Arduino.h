@@ -120,7 +120,7 @@ void loop( void ) ;
 #ifdef __cplusplus
 #include <cmath>
 template<typename X, typename Y> static inline X min(X x, Y y) { return x < y ? x : y; }
-template<typename X, typename Y> static inline X max(X x, Y y) { return x < y ? x : y; }
+template<typename X, typename Y> static inline X max(X x, Y y) { return x > y ? x : y; }
 using std::abs;
 using std::isnan;
 using std::isinf;
