@@ -11,27 +11,19 @@
 #include <EEPROM.h>
 
 void setup() {
-  // initialize the LED pin as an output.
-  pinMode(13, OUTPUT);
-  
-  /***
-    Iterate through each byte of the EEPROM storage.
-
-    Larger AVR processors have larger EEPROM sizes, E.g:
-    - Arduno Duemilanove: 512b EEPROM storage.
-    - Arduino Uno:        1kb EEPROM storage.
-    - Arduino Mega:       4kb EEPROM storage.
-
-    Rather than hard-coding the length, you should use the pre-provided length function.
-    This will make your code portable to all AVR processors.
-  ***/
+  // This erases the emulated EEPROM. Use only a disposable test board.
+  // Pin 13 is a power channel on V1/V2 and the AUX button on V3.
+#if LED_BUILTIN != PROFFIE_PIN_NONE
+  pinMode(LED_BUILTIN, OUTPUT);
+#endif
 
   for (int i = 0 ; i < EEPROM.length() ; i++) {
     EEPROM.write(i, 0);
   }
 
-  // turn the LED on when we're done
-  digitalWrite(13, HIGH);
+#if LED_BUILTIN != PROFFIE_PIN_NONE
+  digitalWrite(LED_BUILTIN, HIGH);
+#endif
 }
 
 void loop() {

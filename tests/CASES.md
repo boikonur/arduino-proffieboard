@@ -22,6 +22,13 @@ Use the [strategy and result form](STRATEGY.md) to record each run. Each row or 
 2. Compare board, sketch, overrides, outcome and payload sizes in the two reports. Inspect differing map symbols when sizes change. For each changed driver, list archive members and verify the shipped member contains the corrected behavior using the relevant fault case below.
 3. Expect 18 valid images and three deliberate overlap rejections per job. A clean rebuild alone cannot prove archive freshness. Save both reports and the member comparison. For a release, repeat from the actual distribution archive.
 
+### PKG-04 · Bundled examples and pin use · P1 · Review
+
+1. List the sketches under each library's examples directory. Build all 15 examples with the defaults of V1, V2 and V3. Use a separate build directory per board and example, especially when compiling in parallel. Save the 45 outcomes and inspect every unexpected failure. Do not upload the examples.
+2. Check EEPROM Clear against the pin tables. V1 and V2 must skip the indicator. Only V3 should configure the status LED at pin 26. No example should treat pin 13 as a status LED. For EEPROM Get, supply ten nonzero name bytes in a mock record and check the nine-character limit.
+3. Check that the ADC pins in EEPROM Write, EEPROM Update and Knob actually support conversion on the selected board. On real fixtures, verify that shared functions are disconnected before using a pad.
+4. For SimpleTone, inspect 8,000 simulated stereo frames at 8 kHz. Expect identical left and right values with 440 full square-wave cycles, no growing frame counter and phase back at zero. Verify actual clock and output separately on a bench.
+
 ## Image integrity and memory
 
 | ID and priority | Setup and action | Pass criteria and evidence |
