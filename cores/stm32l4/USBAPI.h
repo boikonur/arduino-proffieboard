@@ -273,7 +273,7 @@ extern MouseClass Mouse;
 #define KEY_F6			0xC7
 #define KEY_F7			0xC8
 #define KEY_F8			0xC9
-#define KEY_F9			xCA
+#define KEY_F9			0xCA
 #define KEY_F10			0xCB
 #define KEY_F11			0xCC
 #define KEY_F12			0xCD

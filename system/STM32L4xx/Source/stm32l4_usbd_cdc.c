@@ -170,7 +170,7 @@ static void stm32l4_usbd_cdc_init2(stm32l4_usbd_cdc_device_t* device, USBD_Handl
 static void stm32l4_usbd_cdc_deinit2(stm32l4_usbd_cdc_device_t* device) {
   stm32l4_usbd_cdc_t *usbd_cdc = device->instances[0];
   
-  if (usbd_cdc)
+  if (usbd_cdc && (usbd_cdc->state > USBD_CDC_STATE_INIT))
   {
     usbd_cdc->state = USBD_CDC_STATE_RESET;
   }
@@ -612,19 +612,19 @@ bool stm32l4_usbd_cdc_transmit(stm32l4_usbd_cdc_t *usbd_cdc, const uint8_t *tx_d
 	  USBD_WEBUSB_SetTxBuffer(device->USBD, tx_data, tx_count);
 	  status = USBD_WEBUSB_TransmitPacket(device->USBD);
 	}
-	
+
+	if (status != 0)
+	{
+	    device->tx_busy = 0;
+	}
+
 #if defined(STM32L476xx) || defined(STM32L496xx)
 	NVIC_EnableIRQ(OTG_FS_IRQn);
 #else
 	NVIC_EnableIRQ(USB_IRQn);
 #endif
-	
-	if (status != 0)
-	{
-	    return false;
-	}
-	
-	return true;
+
+	return (status == 0);
     }
 }
 

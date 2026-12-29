@@ -406,9 +406,16 @@ void TwoWire::EventCallback(uint32_t events)
 	    _tx_write = 0;
 
 	    if(_requestCallback) {
+		_tx_active = true;
 		(*_requestCallback)();
+		_tx_active = false;
 	    }
-      
+
+	    // The peripheral loads the first byte as soon as we return.
+	    if (!_tx_write) {
+		_tx_data[_tx_write++] = 0;
+	    }
+
 	    stm32l4_i2c_service(_i2c, &_tx_data[0], _tx_write);
 	}
     } else {
