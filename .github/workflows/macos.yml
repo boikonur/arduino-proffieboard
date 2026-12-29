@@ -1,0 +1,54 @@
+name: Proffieboard regression tests (macOS)
+
+on:
+  push:
+    branches: ['**']
+    # Tag pushes bypass path filters, including on forks without this file on the default branch.
+    tags: ['v*', 'macos-test/**']
+    paths: &mac_paths
+      - '.github/workflows/macos.yml'
+      - 'tools/macosx/**'
+      - 'tools/.gitattributes'
+      - 'tests/test_upload.py'
+      - 'platform.txt'
+      - 'boards.txt'
+      - 'programmers.txt'
+  pull_request:
+    paths: *mac_paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proffieboard-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  launchers:
+    name: DFU launchers / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-26
+            arch: arm64
+          - os: macos-26-intel
+            arch: x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.11'
+      - name: Verify the native Mac host and bundled Intel tool
+        run: |
+          uname -sm
+          test "$(uname -sm)" = "Darwin ${{ matrix.arch }}"
+          file tools/macosx/dfu-suffix
+          tools/macosx/dfu-suffix --version
+      - name: Test the real suffix tool and run HOST-01 with fake dfu-util
+        run: python tests/test_upload.py
