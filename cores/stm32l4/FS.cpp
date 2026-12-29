@@ -20,6 +20,7 @@
  */
 
 #include "FS.h"
+#include <limits.h>
 #include "dosfs_config.h"
 
 File::File(const char* path, const char* mode) {
@@ -31,28 +32,28 @@ File::File() {
 }
 
 size_t File::write(uint8_t c) {
-    if (!_file)
+    if (!_file || f_putc(c, _file) == -1) {
+        setWriteError();
         return 0;
-    
-    if (f_putc(c, _file) == -1) {
-	return 0;
     }
 
     return 1;
 }
 
 size_t File::write(const uint8_t *buf, size_t size) {
-    if (!_file)
-        return 0;
-
-    return f_write(buf, 1, size, _file);
+    size_t written = _file ? f_write(buf, 1, size, _file) : 0;
+    if (written != size || (_file && size && f_error(_file) != F_NO_ERROR))
+        setWriteError();
+    return written;
 }
 
 int File::available() {
-    if (!_file)
+    // DOSFS permits seeks past EOF. Stream::available() returns a signed int.
+    size_t end = size();
+    size_t pos = position();
+    if (pos >= end)
         return 0;
-
-    return f_length(_file) - f_tell(_file);
+    return (end - pos > INT_MAX) ? INT_MAX : (int)(end - pos);
 }
 
 int File::read() {
@@ -64,29 +65,22 @@ int File::read() {
 
 size_t File::read(uint8_t* buf, size_t size) {
     if (!_file)
-        return -1;
+        return 0;
 
     return f_read(buf, 1, size, _file);
 }
 
 int File::peek() {
-    long position;
-    int c;
-
-    if (!_file)
+    int c = read();
+    // An absolute offset can exceed the signed range of f_seek().
+    if (c != -1 && f_seek(_file, -1, F_SEEK_CUR) != F_NO_ERROR)
         return -1;
-
-    position = f_tell(_file);
-    c = f_getc(_file);
-    f_seek(_file, position, F_SEEK_SET);
     return c;
 }
 
 void File::flush() {
-    if (!_file)
-        return;
-
-    f_flush(_file);
+    if (_file && f_flush(_file) != F_NO_ERROR)
+        setWriteError();
 }
 
 bool File::seek(uint32_t pos, SeekMode mode) {
@@ -97,14 +91,14 @@ bool File::seek(uint32_t pos, SeekMode mode) {
 }
 
 size_t File::position() const {
-    if (!_file)
+    if (!_file || f_error(_file) != F_NO_ERROR)
         return 0;
 
     return f_tell(_file);
 }
 
 size_t File::size() const {
-    if (!_file)
+    if (!_file || f_error(_file) != F_NO_ERROR)
         return 0;
 
     return f_length(_file);
@@ -114,7 +108,8 @@ void File::close() {
     if (!_file)
 	return;
 
-    f_close(_file);
+    if (f_close(_file) != F_NO_ERROR)
+        setWriteError();
 
     _file = NULL;
 }
@@ -202,6 +197,21 @@ bool FS::format()
 }
 
 bool FS::info(FSInfo& info)
+{
+    FSInfo64 full;
+    if (!info64(full) || full.totalBytes > SIZE_MAX || full.usedBytes > SIZE_MAX)
+        return false;
+
+    info.totalBytes    = (size_t)full.totalBytes;
+    info.usedBytes     = (size_t)full.usedBytes;
+    info.blockSize     = full.blockSize;
+    info.pageSize      = full.pageSize;
+    info.maxOpenFiles  = full.maxOpenFiles;
+    info.maxPathLength = full.maxPathLength;
+    return true;
+}
+
+bool FS::info64(FSInfo64& info)
 {
     F_SPACE space;
     
