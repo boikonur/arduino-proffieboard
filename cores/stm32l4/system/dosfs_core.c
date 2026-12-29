@@ -295,7 +295,7 @@ static int dosfs_volume_mount(dosfs_volume_t * volume)
     int status = F_NO_ERROR;
     dosfs_device_t *device;
     uint8_t media, write_protected;
-    uint32_t boot_blkno, tot_sec, cls_mask, cls_shift, blkcnt, au_size, product;
+    uint32_t boot_blkno, tot_sec, cls_mask, cls_shift, blkcnt, max_sec, au_size, product;
 #if (DOSFS_CONFIG_TRANSACTION_SAFE_SUPPORTED == 1)
     uint32_t boot_blkcnt;
 #endif /* (DOSFS_CONFIG_TRANSACTION_SAFE_SUPPORTED == 1) */
@@ -355,6 +355,7 @@ static int dosfs_volume_mount(dosfs_volume_t * volume)
 	    volume->serial = 0;
 
 	    boot_blkno = 0;
+	    max_sec = blkcnt;
 
 #if (DOSFS_CONFIG_TRANSACTION_SAFE_SUPPORTED == 1)
 	    /* For a FAT32 file system TRANSACTION_SAFE needs 3 blocks,
@@ -405,6 +406,7 @@ static int dosfs_volume_mount(dosfs_volume_t * volume)
 			    (boot->mbr.mbr_par_table[0].mbr_sys_id == 0x0c))
 			{
 			    boot_blkno = DOSFS_FTOHL(boot->mbr.mbr_par_table[0].mbr_rel_sec);
+			    max_sec = DOSFS_FTOHL(boot->mbr.mbr_par_table[0].mbr_tot_sec);
 
 #if (DOSFS_CONFIG_TRANSACTION_SAFE_SUPPORTED == 1)
 			    if ((boot->mbr.mbr_par_table[1].mbr_sys_id == 0x00) &&
@@ -415,7 +417,14 @@ static int dosfs_volume_mount(dosfs_volume_t * volume)
 			    }
 #endif /* (DOSFS_CONFIG_TRANSACTION_SAFE_SUPPORTED == 1) */
 
-			    status = dosfs_volume_read(volume, boot_blkno, (uint8_t*)boot);
+			    if (!boot_blkno || !max_sec || (boot_blkno >= blkcnt) || (max_sec > blkcnt - boot_blkno))
+			    {
+				status = F_ERR_INVALIDMEDIA;
+			    }
+			    else
+			    {
+				status = dosfs_volume_read(volume, boot_blkno, (uint8_t*)boot);
+			    }
 			
 			    if (status == F_NO_ERROR)
 			    {
@@ -583,9 +592,24 @@ static int dosfs_volume_mount(dosfs_volume_t * volume)
 			    }
 			}
 
+			/* The final candidate for a reservation must be inside the
+			 * partition, even if the BPB describes a larger volume.
+			 */
+			uint32_t reserved = DOSFS_FTOHS(boot->bpb40.bpb_rsvd_sec_cnt);
+			uint64_t overhead = reserved + (uint64_t)volume->fat_blkcnt * boot->bpb.bpb_num_fats;
+			if (boot->bpb.bpb_fat_sz_16 != 0)
+			{
+			    overhead += volume->root_blkcnt;
+			}
+			if (!reserved || !volume->fat_blkcnt || (tot_sec > max_sec) ||
+			    (overhead + volume->cls_blk_size > tot_sec))
+			{
+			    status = F_ERR_INVALIDMEDIA;
+			}
+
 			if (status == F_NO_ERROR)
 			{
-			    volume->last_clsno = (((boot_blkno + tot_sec) - volume->cls_blk_offset) >> volume->cls_blk_shift) -1;
+			    volume->last_clsno = ((tot_sec - (uint32_t)overhead) >> volume->cls_blk_shift) + 1;
 
 #if (DOSFS_CONFIG_SEQUENTIAL_SUPPORTED == 1) || (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1)
 			    if (au_size == 0)
@@ -658,6 +682,22 @@ static int dosfs_volume_mount(dosfs_volume_t * volume)
 				    {
 					volume->type = DOSFS_VOLUME_TYPE_FAT32;
 				    }
+				}
+
+				/* Include both reserved entries and the last packed FAT12 byte.
+				 * Otherwise a FAT update can spill into the mirror or user data.
+				 */
+				uint64_t entries = (uint64_t)volume->last_clsno + 1;
+				uint64_t bytes = (volume->type == DOSFS_VOLUME_TYPE_FAT12) ?
+				    (entries * 3 + 1) / 2 : entries << volume->type;
+
+				if ((bytes > ((uint64_t)volume->fat_blkcnt << DOSFS_BLK_SHIFT)) ||
+				    (volume->last_clsno >= DOSFS_CLSNO_RESERVED32) ||
+				    ((volume->type == DOSFS_VOLUME_TYPE_FAT32) != (boot->bpb.bpb_fat_sz_16 == 0)) ||
+				    ((volume->type == DOSFS_VOLUME_TYPE_FAT32) &&
+				     ((volume->root_clsno < 2) || (volume->root_clsno > volume->last_clsno))))
+				{
+				    status = F_ERR_INVALIDMEDIA;
 				}
 
 				if (status == F_NO_ERROR)
@@ -5781,8 +5821,10 @@ static int dosfs_path_find_callback_unique(dosfs_volume_t *volume, void *private
 		match = !memcmp(dir->dir_name, volume->dir.dir_name, sizeof(dir->dir_name));
 	    }
 	}
-
-	match = FALSE;
+	else
+	{
+	    match = FALSE;
+	}
     }
 
     return match;
@@ -6248,6 +6290,15 @@ static int dosfs_path_find_entry(dosfs_volume_t *volume, uint32_t clsno, uint32_
 
 					done = TRUE;
 				    }
+				}
+				else if (count && (callback == dosfs_path_find_callback_name) &&
+					 (volume->dir.dir_name[0] != '\0') &&
+					 !memcmp(dir->dir_name, volume->dir.dir_name, sizeof(dir->dir_name)))
+				{
+				    /* A different long name can already own this 8.3 alias.
+				     * Refuse a second primary entry with the same name.
+				     */
+				    status = F_ERR_DUPLICATED;
 				}
 
 				sequence = 0;
@@ -7453,6 +7504,20 @@ static int dosfs_file_shrink(dosfs_volume_t *volume, dosfs_file_t *file)
 {
     int status = F_NO_ERROR;
 
+    /* A subsequent failed write leaves a no-erase reservation at its last
+     * published length. Shorten that length before releasing the tail.
+     */
+    if ((file->mode & DOSFS_FILE_MODE_PREALLOCATE) && file->position)
+    {
+        file->length = file->position;
+        file->flags |= DOSFS_FILE_FLAG_DIR_MODIFIED;
+        status = dosfs_file_flush(volume, file, FALSE);
+        if (status != F_NO_ERROR)
+        {
+            return status;
+        }
+    }
+
     if (file->position == 0)
     {
 	if (file->first_clsno != DOSFS_CLSNO_NONE)
@@ -7551,6 +7616,13 @@ static int dosfs_file_shrink(dosfs_volume_t *volume, dosfs_file_t *file)
 		    file->size = limit;
 		}
 	    }
+#if (DOSFS_CONFIG_TRANSACTION_SAFE_SUPPORTED == 0)
+	    /* A later data error can suppress the usual close-time FAT flush. */
+	    if (file->mode & DOSFS_FILE_MODE_PREALLOCATE)
+	    {
+		status = dosfs_fat_cache_flush(volume);
+	    }
+#endif
 	}
 #endif /* (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1) */
     }
@@ -7566,7 +7638,7 @@ static int dosfs_file_shrink(dosfs_volume_t *volume, dosfs_file_t *file)
 static int dosfs_file_extend(dosfs_volume_t *volume, dosfs_file_t *file, uint32_t length)
 {
     int status = F_NO_ERROR;
-    uint32_t clsno, clscnt, clsno_a, clsno_l, clsno_n, clsdata, blkno, blkno_e, blkcnt, count, size, position, offset, length_o;
+    uint32_t clsno, clscnt, clsno_a, clsno_l, clsno_n, clsdata, blkno, blkno_e, blkcnt, count, size, position, length_o;
     dosfs_cache_entry_t *entry;
 
     /* Compute below:
@@ -7768,7 +7840,6 @@ static int dosfs_file_extend(dosfs_volume_t *volume, dosfs_file_t *file, uint32_
 	if (file->position > length_o)
 	{
 	    position = length_o;
-	    offset = (length_o + DOSFS_BLK_MASK) & ~DOSFS_BLK_MASK;
 	    count  = file->position - length_o;
 
 	    if (!(position & volume->cls_mask))
@@ -7797,7 +7868,7 @@ static int dosfs_file_extend(dosfs_volume_t *volume, dosfs_file_t *file, uint32_
 		     * be all zeros. Otherwise got throu the normal cache.
 		     */
 		
-		    if (position >= offset)
+		    if ((position & ~DOSFS_BLK_MASK) >= length_o)
 		    {
 			status = dosfs_data_cache_zero(volume, file, blkno, &entry);
 		    }
@@ -7830,7 +7901,7 @@ static int dosfs_file_extend(dosfs_volume_t *volume, dosfs_file_t *file, uint32_
 		    {
 			size = (DOSFS_BLK_SIZE - (position & DOSFS_BLK_MASK));
 
-			if (position >= offset)
+			if ((position & ~DOSFS_BLK_MASK) >= length_o)
 			{
 			    status = dosfs_data_cache_zero(volume, file, blkno, &entry);
 			}
@@ -8328,8 +8399,8 @@ static int dosfs_file_open(dosfs_volume_t *volume, const char *filename, uint32_
 
 					if (status == F_NO_ERROR)
 					{
-					    /* A new reservation rounds its physical chain up to
-					     * a whole AU. Keep the requested byte limit on reopen.
+					    /* Legacy erase-backed reservations round up to a
+					     * whole AU. Keep the requested byte limit on reopen.
 					     */
 					    uint32_t needed = DOSFS_SIZE_TO_CLSCNT(size);
 					    uint32_t unit = dosfs_clusters_per_au(volume);
@@ -8475,6 +8546,18 @@ static int dosfs_file_read(dosfs_volume_t *volume, dosfs_file_t *file, uint8_t *
 
     if (count != 0)
     {
+        /* The card may only report a failed write on the next transfer.
+         * Check it before a read can return old sectors from a reservation.
+         */
+        if ((file->mode & DOSFS_FILE_MODE_PREALLOCATE) && (file->flags & DOSFS_FILE_FLAG_DATA_MODIFIED))
+        {
+            status = dosfs_file_flush(volume, file, FALSE);
+            if (status != F_NO_ERROR)
+            {
+                return status;
+            }
+        }
+
 	total = count;
 
         position = file->position;
@@ -8661,7 +8744,7 @@ static int dosfs_file_write(dosfs_volume_t *volume, dosfs_file_t *file, const ui
 {
     int status = F_NO_ERROR;
     dosfs_device_t *device;
-    uint32_t blkno, blkno_e, blkcnt, clsno, offset, position, length, length_o, total, size;
+    uint32_t blkno, blkno_e, blkcnt, clsno, position, length, length_o, total, size;
     dosfs_cache_entry_t *entry;
 
     device = DOSFS_VOLUME_DEVICE(volume);
@@ -8707,7 +8790,6 @@ static int dosfs_file_write(dosfs_volume_t *volume, dosfs_file_t *file, const ui
 
 		length_o = file->length;
 		total  = count;
-		offset = (file->length + DOSFS_BLK_MASK) & ~DOSFS_BLK_MASK;
 		length = file->position + count;
 
 		if (length > file->length)
@@ -8775,7 +8857,7 @@ static int dosfs_file_write(dosfs_volume_t *volume, dosfs_file_t *file, const ui
 			     * be all zeros. Otherwise got throu the normal cache.
 			     */
 
-			    if (position >= offset)
+			    if ((position & ~DOSFS_BLK_MASK) >= length_o)
 			    {
 				status = dosfs_data_cache_zero(volume, file, blkno, &entry);
 			    }
@@ -8805,7 +8887,7 @@ static int dosfs_file_write(dosfs_volume_t *volume, dosfs_file_t *file, const ui
 			    {
 				size = (DOSFS_BLK_SIZE - (position & DOSFS_BLK_MASK));
 
-				if (position >= offset)
+				if ((position & ~DOSFS_BLK_MASK) >= length_o)
 				{
 				    status = dosfs_data_cache_zero(volume, file, blkno, &entry);
 				}
@@ -8868,7 +8950,7 @@ static int dosfs_file_write(dosfs_volume_t *volume, dosfs_file_t *file, const ui
 				{
 				    if (count < DOSFS_BLK_SIZE)
 				    {
-					if (position >= offset)
+					if ((position & ~DOSFS_BLK_MASK) >= length_o)
 					{
 					    status = dosfs_data_cache_zero(volume, file, blkno, &entry);
 					}
@@ -11196,10 +11278,14 @@ int f_rewind(F_FILE *file)
     {
         status = F_ERR_NOTOPEN;
     }
-    else if ((file->mode & DOSFS_FILE_MODE_PREALLOCATE) && (file->status != F_NO_ERROR))
+    else if (file->mode & DOSFS_FILE_MODE_PREALLOCATE)
     {
-        /* Do not clear an error that prevents publishing an unwritten tail. */
-        status = file->status;
+        /* Preserve errors, including those delivered asynchronously at sync. */
+        status = f_flush(file);
+        if (status == F_NO_ERROR)
+        {
+            status = f_seek(file, 0, F_SEEK_SET);
+        }
     }
     else
     {
