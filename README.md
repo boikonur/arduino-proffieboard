@@ -24,6 +24,12 @@ On **Windows with Proffieboard V3**, open **Tools → Uploader**.
 | **Proffie Default** | Try this if Fast stalls or fails. It gives the board more time between steps. |
 | **Original dfu-util 0.9** | Switch back to the original uploader if you still have trouble. |
 
+## Optional watchdog
+
+On V1, V2 and V3, **Tools → Watchdog** defaults to **Disabled**. Select **4, 8, 16 or 32 seconds** before building to restart the board if the sketch stops completing its main loop. No ProffieOS configuration change is needed.
+
+Choose a timeout longer than your slowest normal operation. A long pause or sleep can restart the board, including during a file write. Leave it disabled if you are unsure. [Watchdog details and manual control](TECHNICAL.md#watchdog)
+
 ## 🔧 If you get stuck
 
 - **No port appears?** Try another USB data cable and check the [USB drivers](https://pod.hubbe.net/proffieboard-setup.html).

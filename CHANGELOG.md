@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Optional watchdog recovery on V1–V3.** [Tools → Watchdog](README.md#optional-watchdog) can restart a stalled sketch after 4, 8, 16 or 32 seconds. Automatic monitoring defaults to Disabled. Sketches can still manage their own watchdog.
 - **Faster V3 uploads on Windows.** In one V3 test, [Proffie Fast](README.md#uploader-options) took 5 seconds, Proffie Default took 16 seconds and the original uploader took 58 seconds for the same firmware. These times exclude compilation.
 - **Cleaner progress bars.** Erase and Download each fill a single line in the Windows upload console.
 - **Clearer Tools menu.** Look for SD Card Interface, USB Functions and Peripheral Bus Speed.

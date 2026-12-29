@@ -4,6 +4,7 @@ menu.speed=CPU Speed
 menu.opt=Compiler Optimization
 menu.pclk=Peripheral Bus Speed
 menu.proffiedfu=Uploader
+menu.watchdog=Watchdog
 
 # Proffieboard V1
 # ---------------------------------------
@@ -29,7 +30,7 @@ Proffieboard-L433CC.build.pid=0x6668
 Proffieboard-L433CC.build.did=0xffff
 Proffieboard-L433CC.build.usb_manufacturer="hubbe.net"
 Proffieboard-L433CC.build.usb_product="Proffieboard"
-Proffieboard-L433CC.build.extra_flags=-DSTM32L433xx -DPROFFIEBOARD_VERSION=1 -D__FPU_PRESENT=1 -march=armv7e-m -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 -mabi=aapcs -mslow-flash-data -fsingle-precision-constant -felide-constructors -ffast-math {build.usb_flags} {build.dosfs_flags}
+Proffieboard-L433CC.build.extra_flags=-DSTM32L433xx -DPROFFIEBOARD_VERSION=1 -D__FPU_PRESENT=1 -march=armv7e-m -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 -mabi=aapcs -mslow-flash-data -fsingle-precision-constant -felide-constructors -ffast-math {build.usb_flags} {build.dosfs_flags} -DPROFFIEBOARD_WATCHDOG_MS={build.watchdog_ms}
 Proffieboard-L433CC.build.ldscript=linker_scripts/STM32L433CC_FLASH.ld
 Proffieboard-L433CC.build.openocdscript=openocd_scripts/stm32l433cc.cfg
 Proffieboard-L433CC.build.variant=STM32L433CC-Proffieboard
@@ -90,6 +91,17 @@ Proffieboard-L433CC.menu.pclk.2.build.f_pclk=2
 Proffieboard-L433CC.menu.pclk.1=Full CPU Speed
 Proffieboard-L433CC.menu.pclk.1.build.f_pclk=1
 
+Proffieboard-L433CC.menu.watchdog.off=Disabled
+Proffieboard-L433CC.menu.watchdog.off.build.watchdog_ms=0
+Proffieboard-L433CC.menu.watchdog.4s=4 seconds
+Proffieboard-L433CC.menu.watchdog.4s.build.watchdog_ms=4000
+Proffieboard-L433CC.menu.watchdog.8s=8 seconds
+Proffieboard-L433CC.menu.watchdog.8s.build.watchdog_ms=8000
+Proffieboard-L433CC.menu.watchdog.16s=16 seconds
+Proffieboard-L433CC.menu.watchdog.16s.build.watchdog_ms=16000
+Proffieboard-L433CC.menu.watchdog.32s=32 seconds
+Proffieboard-L433CC.menu.watchdog.32s.build.watchdog_ms=32000
+
 Proffieboard-L433CC.menu.opt.os=Smallest Code
 Proffieboard-L433CC.menu.opt.os.build.flags.optimize=-Os
 Proffieboard-L433CC.menu.opt.os.build.flags.ldspecs=--specs=nano.specs
@@ -130,7 +142,7 @@ ProffieboardV2-L433CC.build.pid=0x6668
 ProffieboardV2-L433CC.build.did=0xffff
 ProffieboardV2-L433CC.build.usb_manufacturer="hubbe.net"
 ProffieboardV2-L433CC.build.usb_product="Proffieboard"
-ProffieboardV2-L433CC.build.extra_flags=-DSTM32L433xx -DPROFFIEBOARD_VERSION=2 -D__FPU_PRESENT=1 -march=armv7e-m -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 -mabi=aapcs -mslow-flash-data -fsingle-precision-constant -felide-constructors -ffast-math {build.usb_flags} {build.dosfs_flags}
+ProffieboardV2-L433CC.build.extra_flags=-DSTM32L433xx -DPROFFIEBOARD_VERSION=2 -D__FPU_PRESENT=1 -march=armv7e-m -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 -mabi=aapcs -mslow-flash-data -fsingle-precision-constant -felide-constructors -ffast-math {build.usb_flags} {build.dosfs_flags} -DPROFFIEBOARD_WATCHDOG_MS={build.watchdog_ms}
 ProffieboardV2-L433CC.build.ldscript=linker_scripts/STM32L433CC_FLASH.ld
 ProffieboardV2-L433CC.build.openocdscript=openocd_scripts/stm32l433cc.cfg
 ProffieboardV2-L433CC.build.variant=STM32L433CC-ProffieboardV2
@@ -191,6 +203,17 @@ ProffieboardV2-L433CC.menu.pclk.2.build.f_pclk=2
 ProffieboardV2-L433CC.menu.pclk.1=Full CPU Speed
 ProffieboardV2-L433CC.menu.pclk.1.build.f_pclk=1
 
+ProffieboardV2-L433CC.menu.watchdog.off=Disabled
+ProffieboardV2-L433CC.menu.watchdog.off.build.watchdog_ms=0
+ProffieboardV2-L433CC.menu.watchdog.4s=4 seconds
+ProffieboardV2-L433CC.menu.watchdog.4s.build.watchdog_ms=4000
+ProffieboardV2-L433CC.menu.watchdog.8s=8 seconds
+ProffieboardV2-L433CC.menu.watchdog.8s.build.watchdog_ms=8000
+ProffieboardV2-L433CC.menu.watchdog.16s=16 seconds
+ProffieboardV2-L433CC.menu.watchdog.16s.build.watchdog_ms=16000
+ProffieboardV2-L433CC.menu.watchdog.32s=32 seconds
+ProffieboardV2-L433CC.menu.watchdog.32s.build.watchdog_ms=32000
+
 ProffieboardV2-L433CC.menu.opt.os=Smallest Code
 ProffieboardV2-L433CC.menu.opt.os.build.flags.optimize=-Os
 ProffieboardV2-L433CC.menu.opt.os.build.flags.ldspecs=--specs=nano.specs
@@ -230,7 +253,7 @@ ProffieboardV3-L452RE.build.pid=0x6668
 ProffieboardV3-L452RE.build.did=0xffff
 ProffieboardV3-L452RE.build.usb_manufacturer="hubbe.net"
 ProffieboardV3-L452RE.build.usb_product="Proffieboard"
-ProffieboardV3-L452RE.build.extra_flags=-DSTM32L452xx -DPROFFIEBOARD_VERSION=3 -D__FPU_PRESENT=1 -march=armv7e-m -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 -mabi=aapcs -mslow-flash-data -fsingle-precision-constant -felide-constructors -ffast-math {build.usb_flags} {build.dosfs_flags}
+ProffieboardV3-L452RE.build.extra_flags=-DSTM32L452xx -DPROFFIEBOARD_VERSION=3 -D__FPU_PRESENT=1 -march=armv7e-m -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 -mabi=aapcs -mslow-flash-data -fsingle-precision-constant -felide-constructors -ffast-math {build.usb_flags} {build.dosfs_flags} -DPROFFIEBOARD_WATCHDOG_MS={build.watchdog_ms}
 ProffieboardV3-L452RE.build.ldscript=linker_scripts/STM32L452RE_FLASH.ld
 ProffieboardV3-L452RE.build.openocdscript=openocd_scripts/stm32l452re.cfg
 ProffieboardV3-L452RE.build.variant=STM32L452RE-ProffieboardV3
@@ -304,6 +327,17 @@ ProffieboardV3-L452RE.menu.pclk.2=Half CPU Speed
 ProffieboardV3-L452RE.menu.pclk.2.build.f_pclk=2
 ProffieboardV3-L452RE.menu.pclk.1=Full CPU Speed
 ProffieboardV3-L452RE.menu.pclk.1.build.f_pclk=1
+
+ProffieboardV3-L452RE.menu.watchdog.off=Disabled
+ProffieboardV3-L452RE.menu.watchdog.off.build.watchdog_ms=0
+ProffieboardV3-L452RE.menu.watchdog.4s=4 seconds
+ProffieboardV3-L452RE.menu.watchdog.4s.build.watchdog_ms=4000
+ProffieboardV3-L452RE.menu.watchdog.8s=8 seconds
+ProffieboardV3-L452RE.menu.watchdog.8s.build.watchdog_ms=8000
+ProffieboardV3-L452RE.menu.watchdog.16s=16 seconds
+ProffieboardV3-L452RE.menu.watchdog.16s.build.watchdog_ms=16000
+ProffieboardV3-L452RE.menu.watchdog.32s=32 seconds
+ProffieboardV3-L452RE.menu.watchdog.32s.build.watchdog_ms=32000
 
 ProffieboardV3-L452RE.menu.opt.os=Smallest Code
 ProffieboardV3-L452RE.menu.opt.os.build.flags.optimize=-Os
