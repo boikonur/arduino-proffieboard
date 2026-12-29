@@ -7,9 +7,7 @@
     This sketch will run without it, however, the values shown
     will be shown from what ever is already on the EEPROM.
 
-    This may cause the serial object to print out a large string
-    of garbage if there is no null character inside one of the strings
-    loaded.
+    The saved name is limited to nine characters plus its terminator.
 
     Written by Christopher Andrews 2015
     Released under MIT licence.
@@ -60,6 +58,8 @@ void secondTest() {
   Serial.println("Read custom object from EEPROM: ");
   Serial.println(customVar.field1);
   Serial.println(customVar.field2);
+  // Uninitialized EEPROM may contain no terminator at all.
+  customVar.name[sizeof(customVar.name) - 1] = '\0';
   Serial.println(customVar.name);
 }
 
