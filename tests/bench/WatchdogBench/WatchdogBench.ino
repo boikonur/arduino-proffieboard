@@ -2,10 +2,12 @@
 // Every stall needs a fresh host command. Nothing is persisted across resets.
 static const uint32_t interval = PROFFIEBOARD_WATCHDOG_MS ? PROFFIEBOARD_WATCHDOG_MS : 4000;
 static char pending;
+static uint32_t startupStatus;
 
 void setup() {
     Serial.begin(115200);
     delay(interval + 1500);  // Longer than the selected timeout, before automatic start.
+    startupStatus = IWDG->SR;
 }
 
 void serialEvent() {
@@ -15,6 +17,10 @@ void serialEvent() {
         Serial.print(PROFFIEBOARD_WATCHDOG_MS);
         Serial.print(" cause=");
         Serial.print(STM32.resetCause());
+        Serial.print(" initialSR=");
+        Serial.print(startupStatus);
+        Serial.print(" sr=");
+        Serial.print(IWDG->SR);
         Serial.print(" pr=");
         Serial.print(IWDG->PR);
         Serial.print(" rlr=");

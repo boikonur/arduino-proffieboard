@@ -106,7 +106,7 @@ def check_watchdog(path, ms):
             trace = []
             cpu = machine(trace, mask, busy)
             assert call(cpu, 'probeEnable', 5000) == 0xffffffff
-            assert trace == ([] if busy == 'before' else configuration(5000)[:-1])
+            assert trace == ([(KR, 0xcccc)] if busy == 'before' else configuration(5000)[:-1])
             assert cpu.reg_read(UC_ARM_REG_PRIMASK) == mask
 
     # Model slow synchronization before and after the writes. No polling
@@ -117,12 +117,13 @@ def check_watchdog(path, ms):
 
     def status(cpu, access, addr, size, value, context):
         assert cpu.reg_read(UC_ARM_REG_PRIMASK) == 0
+        assert trace and trace[0] == (KR, 0xcccc), 'The LSI must be started before polling'
         cpu.mem_write(SR, pack('<I', next(flags)))
         trace.append('poll')
 
     cpu.hook_add(UC_HOOK_MEM_READ, status, begin=SR, end=SR)
     assert call(cpu, 'probeEnable', 8000) == 0
-    assert trace == ['poll'] * 3 + configuration(8000)[:-1] + ['poll'] * 4 + [FEED]
+    assert trace == [(KR, 0xcccc)] + ['poll'] * 3 + configuration(8000)[1:-1] + ['poll'] * 4 + [FEED]
     # An IWDG forces LSIRDY high even after the last clock consumer releases it.
     cpu.mem_write(CSR, pack('<I', 3))
     call(cpu, 'probeClock')

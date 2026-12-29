@@ -32,10 +32,10 @@ static enum { IWDG_OFF, IWDG_MANUAL, IWDG_AUTO } iwdg_mode;
 
 static bool stm32l4_iwdg_wait_ready(void)
 {
-    /* Allow at least 62.5 ms even at one cycle per poll (six periods
-     * at 32 kHz / 256 take 48 ms). SysTick may be masked by the caller.
+    /* A status load, test, decrement and branch take multiple cycles.
+     * Scale the guard with HCLK. SysTick may be masked by the caller.
      */
-    uint32_t polls = SystemCoreClock / 16;
+    uint32_t polls = SystemCoreClock / 64;
 
     while (IWDG->SR & (IWDG_SR_WVU | IWDG_SR_RVU | IWDG_SR_PVU))
     {
@@ -71,6 +71,11 @@ int stm32l4_iwdg_enable(uint32_t timeout)
         ticks = (ticks + 1) / 2;
     }
 
+    /* Start the LSI before polling. On the L452 the update flags can
+     * remain set at reset until the watchdog clock is running.
+     */
+    iwdg_mode = IWDG_MANUAL;
+    IWDG->KR = 0xCCCC;
     if (!stm32l4_iwdg_wait_ready())
     {
         return -1;
@@ -81,8 +86,6 @@ int stm32l4_iwdg_enable(uint32_t timeout)
      */
     primask = __get_PRIMASK();
     __disable_irq();
-    iwdg_mode = IWDG_MANUAL;
-    IWDG->KR = 0xCCCC;
     IWDG->KR = 0x5555;
     IWDG->PR = prescaler;
     IWDG->RLR = ticks - 1;
