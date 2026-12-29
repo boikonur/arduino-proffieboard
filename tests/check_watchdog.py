@@ -113,7 +113,8 @@ def check_watchdog(path, ms):
     # with IRQs masked and no premature refresh or configuration.
     trace = []
     cpu = machine(trace)
-    flags = iter([4, 4, 0, 3, 2, 1, 0])
+    # The V3 reported PVU=1 immediately after leaving DFU.
+    flags = iter([1, 1, 0, 3, 2, 1, 0])
 
     def status(cpu, access, addr, size, value, context):
         assert cpu.reg_read(UC_ARM_REG_PRIMASK) == 0

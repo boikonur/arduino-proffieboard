@@ -8,6 +8,7 @@ Start with the [case book](CASES.md). Use the [runner guide](README.md) to repro
 | --- | --- | --- |
 | Board menu, recipe, packaging or toolchain | PKG-01 through PKG-04, IMG-01, HOST-01 through HOST-03 | Install from the staged package on a clean host. Run HW-01 and HW-02. |
 | Linker, vector, flash, startup or power | IMG-01 through IMG-03 | HW-01 and HW-03 on both MCU families, then each affected revision |
+| Watchdog menu, loop, IWDG or LSI clock | PKG-01 through PKG-03, WDT-01 through WDT-03 | WDT-04 through WDT-07 and HW-02 on L433 and L452, including each supported PCB revision |
 | SD, DOSFS, DMA, clocks or USB mass storage | SD-01 through SD-04, PKG-02 | HW-04 on both V3 speeds and the SPI boards |
 | USB or serial | IO-01 through IO-03, IO-09, IO-10, IO-12 through IO-14, HOST-01 | HW-02 with each affected USB profile |
 | Pin mapping, peripherals or Arduino libraries | IO-04 through IO-08, IO-11, IO-15, IMG-03, PKG-04 | HW-05 and affected bus checks with independent capture |
@@ -33,6 +34,26 @@ Start with the [case book](CASES.md). Use the [runner guide](README.md) to repro
 | Hosts | Windows, Linux x64 and Intel macOS | Native launcher on each. Arduino upload/programmer recipes on Windows. Record architecture when checking bundled executables. |
 
 Use the [workflow](../.github/workflows/proffieboard.yml) for exact dependency revisions. Static RAM in the report excludes stack, heap and alignment gaps. Compare the flash payload without the 16-byte DFU suffix. Investigate size changes against a same-toolchain baseline, especially on L433.
+
+## Watchdog scenarios
+
+Follow [WDT-01 through WDT-07](CASES.md#watchdog-recovery) in order. Separate proof of
+foreground progress from proof that the hardware can restart the board. The emulator
+checks writes, flag ordering and control flow. Only a physical board can establish
+whether the watchdog clock starts, when reset occurs and whether USB returns.
+
+| Scenario | Control | Evidence required |
+| --- | --- | --- |
+| Startup and normal operation | Disabled, then each automatic timeout | Slow setup finishes. At the shortest timeout, a healthy loop runs for two or more intervals without losing uptime. |
+| First boot from DFU versus a watchdog reboot | Record status before and after arming on both boots | A pending prescaler update at startup must clear. Verify the selected prescaler and reload after each boot. |
+| Foreground stall | Repeat the same delay with servicing disabled and with explicit refreshes | Only an unrefreshed automatic watchdog should reset. Exercise the loop, serial callback and masked interrupts separately. |
+| Manual ownership and failure | Enable manually in setup and later in the loop. Inject stuck update flags in simulation. | Automatic refresh must stop on takeover. The manual API must propagate errors and preserve the caller's interrupt mask. |
+| Application and recovery | Repeat with representative media, USB activity and intended power modes | Record unexpected resets, validate normal boot and DFU entry, then verify the restored image and settings. |
+
+Record command time, USB loss, reconnect time, reported uptime and reset cause separately.
+USB loss is a host observation and includes detection latency. Use independent timing
+capture for accuracy claims. A USB reconnect by itself cannot prove a watchdog reset.
+Keep the before/after flash comparison and any discrepancy with the result.
 
 ## Record one result per case and configuration
 

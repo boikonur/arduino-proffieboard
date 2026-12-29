@@ -13,14 +13,14 @@ Use the [strategy and result form](STRATEGY.md) to record each run. Each row or 
 ### PKG-02 · Consumer and size regression · P1 · CI and review
 
 1. Use a disposable checkout of ProffieOS 8.10 at the workflow revision. Enable only the supplied default Proffieboard configuration. Keep a second untouched copy for comparison.
-2. Build the three defaults and V3 with `dosfs=sdmmc`. Compare each successful image with its baseline. Subtract 16 from DFU file size and compare with the linker's image end minus 0x08000000. Independently compare Arduino's printed size and the allocated flash sections.
-3. Expect four successful consumer builds without unresolved symbols, LTO mismatches or undeclared memory regions. Record payload and static RAM per selection. Investigate any unexplained delta, including missing exception tables. CI checks the payload against the linker. The printed-size comparison is manual.
+2. Build the three defaults, V3 with `dosfs=sdmmc` and V3 with `watchdog=8s`. Compare each successful image with its baseline. Subtract 16 from DFU file size and compare with the linker's image end minus 0x08000000. Independently compare Arduino's printed size and the allocated flash sections.
+3. Expect five successful consumer builds without unresolved symbols, LTO mismatches or undeclared memory regions. Record payload and static RAM per selection. Investigate any unexplained delta, including missing exception tables. CI checks the payload against the linker. The printed-size comparison is manual.
 
 ### PKG-03 · Shipped libraries versus source · P0 · CI and review
 
 1. Keep the packaged Windows build intact. On a clean Linux checkout rebuild and install both system libraries and boot objects with the same compiler release. Run the same matrix on both.
 2. Compare board, sketch, overrides, outcome and payload sizes in the two reports. Inspect differing map symbols when sizes change. For each changed driver, list archive members and verify the shipped member contains the corrected behavior using the relevant fault case below.
-3. Expect 18 valid images and three deliberate overlap rejections per job. A clean rebuild alone cannot prove archive freshness. Save both reports and the member comparison. For a release, repeat from the actual distribution archive.
+3. Expect 25 valid images and three deliberate overlap rejections per job. A clean rebuild alone cannot prove archive freshness. Save both reports and the member comparison. For a release, repeat from the actual distribution archive.
 
 ### PKG-04 · Bundled examples and pin use · P1 · Review
 
@@ -108,6 +108,48 @@ For byte counts 0 through 64, exercise both packet-memory copy directions on ali
 1. Start Wire at a test peripheral address with onReceive recording count, status and bytes, and onRequest replying 5A 11 22 in hex. Feed an ascending sequence including lengths 0, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 255, 256 and 257. End by STOP, repeated write or repeated read. Supply the final RXNE separately and together with the end flag. Repeat via polling and the event interrupt.
 2. Require one receive callback per message, including exactly 32 bytes at capacity. For longer messages retain the first 32 and require Wire.status() to return 4 inside onReceive. The controller may see ACK for discarded bytes. Verify one RXDR read per byte and no buffer overrun. Require the exact three-byte reply on a repeated read.
 3. Follow every case with a distinct five-byte write. Expect all five new bytes and status zero. Repeat with a lower-level streaming client supplying successive 16-byte buffers. Expect every byte across refills. Preserve the callback trace and first discrepancy, then discard the fixture.
+
+## Watchdog recovery
+
+### WDT-01 · Menu and linkage · P1 · CI and review
+
+1. List each board's settings in Arduino CLI and inspect **Tools → Watchdog** in the IDE. Disabled comes first, followed by 4, 8, 16 and 32 seconds. Confirm a saved choice survives reopening the board.
+2. The runner checks the definitions, the implicit and explicit off states, each timeout across the matrix and a V3 ProffieOS build with 8 seconds. Confirm both system archives contain the current driver. Compare the automatic and default firmware sizes.
+
+### WDT-02 · Driver boundaries and clock · P0 · CI
+
+1. Run [check_watchdog.py](check_watchdog.py) through the matrix. Exercise zero, one millisecond, prescaler boundaries, fractional ticks, 32000 ms and overflow inputs through the Arduino API. Expect clamping, upward rounding and a reload no greater than 4095.
+2. Model the initial pending status seen on V3. Require the start key before the first poll, the unlock and writes after the old updates clear, and a reload only after the new updates clear. Force stuck flags in each wait. Require −1, bounded return and no reload. Check both incoming interrupt masks and allow interrupts during the waits when originally enabled.
+3. Keep LSIRDY high and release a temporary LSI reference after starting the watchdog. The clock request must stay active and the call must return.
+
+### WDT-03 · Foreground progress and ownership · P0 · CI
+
+Trace the linked main loop. With automatic monitoring enabled, require a single start after setup and one refresh after each completed callback. Inject a nonreturning loop and a nonreturning callback separately. Neither may refresh while stalled. With monitoring disabled, expect no automatic register writes. Exercise manual enable in setup and during the first loop. Only the sketch may service the watchdog thereafter. A failed automatic configuration must never be treated as a successful start.
+
+### WDT-04 · Baseline and slow setup · P0 · Bench
+
+1. Follow the [bench preconditions](STRATEGY.md#evidence-and-ownership). Record the original version, state and selected board. Confirm the ROM identity and geometry. Save two identical full flash reads and verify a restorable full image including the boot stub. Check page padding and the EEPROM reservation. Keep backups private.
+2. Build only [WatchdogBench](bench/WatchdogBench/WatchdogBench.ino) for the identified board with `usb=cdc,dosfs=none,speed=80,opt=os,pclk=2`. It has no blade, audio or file operations. Inspect the image as in IMG-01. Begin with `watchdog=off`. Use a 115200 baud terminal and send individual characters once. No test repeats automatically.
+3. Wait for setup (selected duration plus 1.5 s, or 5.5 s when disabled). Send `?`. Record timeout, reset cause, initial and current status, prescaler, reload and uptime. With monitoring off, `L` must return after 8 s with advancing uptime. With each timeout on, slow setup must finish and current status must be zero. At 4 seconds check for normal operation over at least two intervals.
+
+### WDT-05 · Stall and restart · P0 · Bench
+
+Repeat `L` at each timeout. At 4 seconds also try `S` and `I`, one case per reboot. Time from command to USB loss. After re-enumeration wait for slow setup and send `?` again. Require new uptime, cause 3 (`RESET_WATCHDOG`) and the same configured timeout. A software reset or a missing serial reply alone fails this case. Confirm the board stays up until the next deliberate stall.
+
+| Command | Injected condition | Expected result |
+| --- | --- | --- |
+| `L` | Delay twice the nominal interval in the main loop, interrupts running | Reset near the chosen interval. PR = 3, 4, 5 or 6 for 4, 8, 16 or 32 s. RLR = 3999. |
+| `S` | Delay in the serial callback | Same reset even though the loop body returned |
+| `I` | Bounded busy wait with interrupts masked | Same reset without SysTick. Set host timeouts before sending the command. |
+
+### WDT-06 · Manual service · P0 · Bench
+
+At 4 seconds send `F`. Explicit refreshes every 2 seconds must let an 8-second operation return without resetting. Then send `M`. Expect status 0 from manual enable followed by a watchdog reset near 2 seconds despite a healthy loop. After reboot, verify the original 4-second selection is active again.
+
+### WDT-07 · System workload and restoration · P0 · Bench
+
+1. For application qualification use a separately approved board configuration and disposable media. Measure the longest loop during boot, idle clock changes, audio, SD retries and USB traffic. Exercise intended sleep modes. Reject unexpected resets. A long blocking operation may require a longer interval or explicit servicing at progress checkpoints.
+2. After bench testing, verify the 1200-baud DFU path, restore the original firmware, read the full flash again and compare it byte for byte including reserved pages. Confirm USB reconnects, version and user settings match, and the blade is off. Report restoration separately if the application workload was skipped.
 
 ## Host and hardware procedures
 

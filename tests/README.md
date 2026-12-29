@@ -11,7 +11,9 @@ python tests/run.py --gcc C:\path\to\xpack-arm-none-eabi-gcc-15.2.1-1.1
 
 Add `--proffieos C:\path\to\ProffieOS` for the application builds. Select `config/default_proffieboard_config.h` in a disposable copy of ProffieOS 8.10. Use `--cli` and `--config` for a non-default CLI executable or configuration. The runner creates a temporary sketchbook from this checkout. Results, maps, ELF files and logs go under `tests/.build` or the directory specified by `--out`.
 
-**Do not upload the test sketches.** The runner uses compile-only tests and Unicorn to call ARM functions in simulated memory. The register model tests control flow and return values. It cannot verify flash programming voltages, timing, standby retention or electrical connections.
+**Do not upload the runner's regression sketches.** The runner uses compile-only tests and Unicorn to call ARM functions in simulated memory. The register model tests control flow and return values. It cannot verify flash programming voltages, timing, standby retention or electrical connections.
+
+The [watchdog cases](CASES.md#watchdog-recovery) use two separate sketches. `Watchdog` is an emulator fixture. The runner builds six variants with C++ LTO disabled to preserve callable entry points. System libraries still use LTO. The V3 consumer also builds with normal LTO and `watchdog=8s`. Only [WatchdogBench](bench/WatchdogBench/WatchdogBench.ino) is intended for the dedicated hardware procedure. It is excluded from the automated matrix.
 
 ## DFU launcher tests
 

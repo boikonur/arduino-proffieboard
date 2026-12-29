@@ -27,6 +27,38 @@ On V3 the driver requests high speed and checks the card's CMD6 response before
 switching to 48 MHz. Select SDIO Default Speed (`dosfs=sdmmc`) to keep the clock
 at 24 MHz. The saved `sdspi` option also uses standard-speed SDIO on V3.
 
+## Watchdog
+
+The board option `watchdog=off` (default), `4s`, `8s`, `16s` or `32s` sets
+`PROFFIEBOARD_WATCHDOG_MS` to 0, 4000, 8000, 16000 or 32000. For example, append
+`watchdog=8s` to the board options in an Arduino CLI build. The selection takes effect
+when the resulting firmware runs. The core leaves option bytes and the boot stub alone.
+
+Automatic mode starts the independent watchdog (IWDG) after `setup()` returns. It refreshes
+once per completed `loop()` and serial dispatch. A stuck callback, blocked transfer or long
+`delay()` can cause a restart even when interrupts still run. A hang in `setup()` is outside
+this coverage. A task that fails while the main loop keeps returning needs its own health checks.
+The same selection applies after a reset, so a persistent stall can cause repeated restarts.
+Check `STM32.resetCause() == RESET_WATCHDOG` during startup for an ordinary watchdog reset.
+
+The [STM32L4 IWDG driver notes](https://github.com/STMicroelectronics/stm32l4xx-hal-driver/blob/master/Src/stm32l4xx_hal_iwdg.c)
+describe the independent oscillator and low-power behavior. Times are nominal at 32 kHz.
+Allow margin for clock variation, SD retries and deliberate sleeps. The watchdog can keep
+running in Stop and Standby. A reset during a write can lose data. Verify recovery with
+disposable media before enabling the option on a working saber.
+
+For manual control, call `STM32.wdtEnable(timeout_ms)` in foreground code. This takes over
+from automatic servicing, even when called in `setup()`. The argument is clamped to 1–32000 ms.
+**Passing zero requests 1 ms.** The function now returns `int` (previously `void`).
+Check for 0 on success or −1 on a register synchronization timeout. Once started, the
+watchdog can still reset the MCU after an error. Call `STM32.wdtReset()` after useful work
+to reload the counter. This call alone leaves automatic servicing enabled.
+
+The driver starts the watchdog clock before waiting for pending updates, then programs
+the smallest prescaler that fits a 12-bit reload. It rounds fractional ticks upward,
+restores the caller's interrupt mask and waits for synchronization before the first reload.
+Both waits are bounded without a SysTick dependency. See the [qualification cases](tests/CASES.md#watchdog-recovery).
+
 ## DFU target checks
 
 Connect only the intended board. The launchers require a single DFU target with explicit alternate 0

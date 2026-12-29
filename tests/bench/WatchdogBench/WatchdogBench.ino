@@ -17,7 +17,7 @@ void serialEvent() {
         Serial.print(PROFFIEBOARD_WATCHDOG_MS);
         Serial.print(" cause=");
         Serial.print(STM32.resetCause());
-        Serial.print(" initialSR=");
+        Serial.print(" pre=");
         Serial.print(startupStatus);
         Serial.print(" sr=");
         Serial.print(IWDG->SR);
