@@ -92,14 +92,13 @@ struct __attribute__((packed)) WebUSBLandingPage {
   char url[LEN];
 };
 
-// Override a function with a stable type, even when the two URL lengths differ.
-#define SetWebUSBLandingPage2(HTTPS, STR, ATTRS)                           \
-extern "C" ATTRS const uint8_t *WebUSB_GetLandingPage() {                  \
-  static const WebUSBLandingPage<sizeof(STR)> page = {                    \
-    sizeof(STR) - 1 + 3, 3, HTTPS, STR                                    \
-  };                                                                       \
-  return reinterpret_cast<const uint8_t *>(&page);                         \
-}
+// Keep the weak symbol's type independent of the sketch's URL length.
+#define SetWebUSBLandingPage2(HTTPS, STR, ATTRS)                            \
+static const WebUSBLandingPage<sizeof(STR)> WEBUSB_landingpage = {          \
+  sizeof(STR) - 1 + 3, 3, HTTPS, STR                                        \
+};                                                                          \
+extern "C" const uint8_t * const WEBUSB_url_descriptor ATTRS =               \
+  reinterpret_cast<const uint8_t *>(&WEBUSB_landingpage)
 
 // Use at file scope. Omit the scheme from STR for HTTP (0) or HTTPS (1).
 #define SetWebUSBLandingPage(HTTPS, STR) SetWebUSBLandingPage2(HTTPS, STR, )
