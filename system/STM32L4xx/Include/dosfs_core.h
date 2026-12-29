@@ -325,6 +325,7 @@ struct _dosfs_cache_entry_t {
 #define DOSFS_FILE_MODE_APPEND               0x04
 #define DOSFS_FILE_MODE_CREATE               0x08
 #define DOSFS_FILE_MODE_TRUNCATE             0x10
+#define DOSFS_FILE_MODE_PREALLOCATE          0x20
 #define DOSFS_FILE_MODE_SEQUENTIAL           0x40
 #define DOSFS_FILE_MODE_RANDOM               0x80
 

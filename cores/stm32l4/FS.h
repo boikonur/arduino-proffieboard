@@ -60,6 +60,7 @@ public:
     operator bool() const;
 
 protected:
+    friend class FS;
     F_FILE *_file;
 };
 
@@ -112,6 +113,11 @@ public:
 
     File open(const char* path, const char* mode);
     File open(const String& path, const char* mode);
+#if (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1)
+    // Create only, without erase. Write up to capacity bytes, seek up to EOF.
+    File openPreallocated(const char* path, uint32_t capacity);
+    File openPreallocated(const String& path, uint32_t capacity);
+#endif
 
     bool exists(const char* path);
     bool exists(const String& path);

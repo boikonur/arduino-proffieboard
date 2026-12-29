@@ -193,6 +193,13 @@ extern int     f_getattr(const char *filename, unsigned char *p_attr);
 extern int     f_stat(const char *filename, F_STAT *stat);
 
 extern F_FILE *f_open(const char *filename, const char *type);
+#if (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1)
+/* Exclusively create a contiguous read/write file without a card erase.
+ * Length starts at zero. Seek only within written data, up to EOF.
+ * The byte limit applies to this handle. Close on error.
+ */
+extern F_FILE *f_open_preallocated(const char *filename, uint32_t capacity);
+#endif
 extern int     f_close(F_FILE *file);
 extern int     f_flush(F_FILE *file);
 extern long    f_write(const void *buffer, long size, long count, F_FILE *file);
