@@ -73,7 +73,8 @@ public:
     void  shutdown(uint32_t pin, uint32_t mode, uint32_t timeout = 0);
     void  reset();
 
-    int  wdtEnable(uint32_t timeout);
+    // Take manual control. Timeout in ms (1..32000), 0 on success, -1 on sync timeout.
+    int   wdtEnable(uint32_t timeout);
     void  wdtReset();
 
     bool  flashErase(uint32_t address, uint32_t count);

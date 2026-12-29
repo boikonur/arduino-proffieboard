@@ -9,10 +9,12 @@ import tempfile
 
 from elftools.elf.elffile import ELFFile
 from check_elf import check_image, FLASH, symbols
+from check_watchdog import check_watchdog
 
 TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parent
 BOARDS = {1: 'Proffieboard-L433CC', 2: 'ProffieboardV2-L433CC', 3: 'ProffieboardV3-L452RE'}
+WATCHDOG = {'off': 0, '4s': 4000, '8s': 8000, '16s': 16000, '32s': 32000}
 
 
 def check_board_package():
@@ -25,6 +27,12 @@ def check_board_package():
     assert len(selected) == len(models)
     assert selected == {p.name for p in variants.iterdir() if p.is_dir()}
     for model in models:
+        prefix = model + '.menu.watchdog.'
+        choices = [key[len(prefix):] for key in properties
+                   if key.startswith(prefix) and '.' not in key[len(prefix):]]
+        assert choices == list(WATCHDOG), (model, choices)
+        for choice, ms in WATCHDOG.items():
+            assert properties[prefix + choice + '.build.watchdog_ms'] == str(ms)
         variant = variants / properties[model + '.build.variant']
         for setting in ('.build.ldscript', '.build.openocdscript'):
             file = variant / properties[model + setting]
@@ -135,6 +143,11 @@ def main():
                 cases.append((args.proffieos.resolve(), ''))
                 if board == 3:
                     cases.append((args.proffieos.resolve(), 'dosfs=sdmmc'))
+                    cases.append((args.proffieos.resolve(), 'watchdog=8s'))
+            # Cover both MCUs, every timeout and the implicit default.
+            modes = {1: ('', '4s'), 2: ('16s',), 3: ('off', '8s', '32s')}
+            cases.extend((TESTS / 'Watchdog', 'usb=none' + (',watchdog=' + m if m else ''))
+                         for m in modes[board])
             for index, (sketch, opts) in enumerate(cases):
                 name = sketch.name
                 key = f'v{board}-{index}-{name}'
@@ -142,6 +155,9 @@ def main():
                 fqbn = 'local:stm32l4:' + model + (':' + opts if opts else '')
                 flags = (['--build-property', 'compiler.cpp.extra_flags=-DTEST_LEGACY_SDSPI']
                          if opts == 'dosfs=sdspi' else [])
+                if name == 'Watchdog':
+                    # Preserve the C++ entry points for emulation. The system archive still uses LTO.
+                    flags = ['--build-property', 'compiler.cpp.extra_flags=-fno-lto']
                 result = subprocess.run([*cmd, *flags, '--fqbn', fqbn, '--build-path', folder, sketch],
                                         env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                         text=True, errors='replace')
@@ -157,6 +173,8 @@ def main():
                     probe = name == 'BoardChecks'
                     check_image(path, board, eeprom=probe or name == 'eeprom_crc',
                                 retained=probe or name == 'Retain', emulate=probe)
+                    if name == 'Watchdog':
+                        check_watchdog(path, WATCHDOG[opts.partition('watchdog=')[2] or 'off'])
                     dfu = path.with_suffix('.dfu').read_bytes()
                     with path.open('rb') as stream:
                         elf = ELFFile(stream)

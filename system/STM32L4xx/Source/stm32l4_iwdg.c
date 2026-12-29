@@ -26,64 +26,95 @@
  * WITH THE SOFTWARE.
  */
 
-#include <stdio.h>
-
-#include "stm32l4xx.h"
 #include "stm32l4_iwdg.h"
 
-#include "armv7m.h"
+static enum { IWDG_OFF, IWDG_MANUAL, IWDG_AUTO } iwdg_mode;
 
-// Enable and configure the Independent Watchdog (IWDG) with a specified timeout
-int stm32l4_iwdg_enable(uint32_t timeout)
+static bool stm32l4_iwdg_wait_ready(void)
 {
-    uint32_t iwdg_pr = 0; 
-    uint32_t iwdg_rl;     
-    
-    if (timeout > 32000)
+    /* Allow at least 62.5 ms even at one cycle per poll (six periods
+     * at 32 kHz / 256 take 48 ms). SysTick may be masked by the caller.
+     */
+    uint32_t polls = SystemCoreClock / 16;
+
+    while (IWDG->SR & (IWDG_SR_WVU | IWDG_SR_RVU | IWDG_SR_PVU))
     {
-        timeout = 32000;
+        if (!polls--)
+        {
+            return false;
+        }
     }
 
-    // Set minimum timeout to 1 ms to avoid invalid configurations
+    return true;
+}
+
+int stm32l4_iwdg_enable(uint32_t timeout)
+{
+    uint32_t prescaler = 0, ticks, primask;
+
     if (timeout < 1)
     {
         timeout = 1;
     }
-
-    // Improved timeout calculation to avoid precision loss
-    iwdg_rl = (timeout * 32000) / (4 * 1000);  
-
-    // Scale reload value and increment prescaler if necessary
-    while (iwdg_rl > 4095 && iwdg_pr < 6)
+    else if (timeout > 32000)
     {
-        iwdg_pr++;
-        iwdg_rl >>= 1;
+        timeout = 32000;
     }
 
-    __disable_irq(); 
-
-    IWDG->KR = 0xCCCC;  // Start the watchdog
-    IWDG->KR = 0x5555;  // Unlock registers for configuration
-
-    // Wait for the IWDG to be ready, with a timeout to avoid indefinite blocking
-    uint32_t timeout_counter = 10000;  // Arbitrary loop limit to prevent lock-up
-    while ((IWDG->SR & (IWDG_SR_WVU | IWDG_SR_RVU | IWDG_SR_PVU)) && timeout_counter--)
+    /* Nominal 32 kHz LSI, starting at /4. RLR encodes ticks minus one.
+     * Round up at each division so a partial tick never shortens the delay.
+     */
+    ticks = timeout * 8;
+    while (ticks > IWDG_RLR_RL + 1)
     {
-        if (timeout_counter == 0)
-        {
-            __enable_irq();
-            return -1;       // Return error if watchdog configuration takes too long
-        }
+        prescaler++;
+        ticks = (ticks + 1) / 2;
     }
 
-    // Apply the calculated prescaler and reload value
-    IWDG->PR = iwdg_pr;
-    IWDG->RLR = iwdg_rl - 1;
+    if (!stm32l4_iwdg_wait_ready())
+    {
+        return -1;
+    }
 
-    // Refresh the watchdog to prevent an immediate reset
-    IWDG->KR = 0xAAAA;
-    
-    __enable_irq();
+    /* A refresh also locks the configuration registers. Protect just the
+     * key and register writes, leaving interrupts alone during both waits.
+     */
+    primask = __get_PRIMASK();
+    __disable_irq();
+    iwdg_mode = IWDG_MANUAL;
+    IWDG->KR = 0xCCCC;
+    IWDG->KR = 0x5555;
+    IWDG->PR = prescaler;
+    IWDG->RLR = ticks - 1;
+    IWDG->KR = 0;  /* Lock even if synchronization fails. */
+    __set_PRIMASK(primask);
 
-    return 0;  // Return 0 to indicate success
+    if (!stm32l4_iwdg_wait_ready())
+    {
+        return -1;
+    }
+
+    stm32l4_iwdg_reset();
+    return 0;
+}
+
+bool stm32l4_iwdg_active(void)
+{
+    return iwdg_mode != IWDG_OFF;
+}
+
+void stm32l4_iwdg_auto_enable(uint32_t timeout)
+{
+    if (!stm32l4_iwdg_active() && stm32l4_iwdg_enable(timeout) == 0)
+    {
+        iwdg_mode = IWDG_AUTO;
+    }
+}
+
+void stm32l4_iwdg_auto_reset(void)
+{
+    if (iwdg_mode == IWDG_AUTO)
+    {
+        stm32l4_iwdg_reset();
+    }
 }

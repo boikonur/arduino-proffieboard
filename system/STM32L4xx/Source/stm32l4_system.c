@@ -31,6 +31,7 @@
 #include "armv7m.h"
 
 #include "stm32l4_system.h"
+#include "stm32l4_iwdg.h"
 #include "stm32l4_rtc.h"
 
 uint32_t SystemCoreClock = 48000000;
@@ -1988,8 +1989,9 @@ void stm32l4_system_lsi_disable(void)
     __disable_irq();
 
     lsi = stm32l4_system_device.lsi - 1;
-    
-    if (!lsi)
+
+    /* A started IWDG forces LSI on until reset. LSIRDY cannot clear. */
+    if (!lsi && !stm32l4_iwdg_active())
     {
 	RCC->CSR &= ~RCC_CSR_LSION;
 	

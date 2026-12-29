@@ -203,12 +203,12 @@ void STM32Class::reset()
     stm32l4_system_reset();
 }
 
-int  STM32Class::wdtEnable(uint32_t timeout)
+int STM32Class::wdtEnable(uint32_t timeout)
 {
-    stm32l4_iwdg_enable(timeout);
+    return stm32l4_iwdg_enable(timeout);
 }
 
-void  STM32Class::wdtReset()
+void STM32Class::wdtReset()
 {
     stm32l4_iwdg_reset();
 }

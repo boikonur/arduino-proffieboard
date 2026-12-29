@@ -29,6 +29,7 @@
 #if !defined(_STM32L4_IWDG_H)
 #define _STM32L4_IWDG_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "stm32l4xx.h"
@@ -37,8 +38,13 @@
 extern "C" {
 #endif
 
-// Enable and configure the IWDG with a specified timeout (in milliseconds)
-extern void stm32l4_iwdg_enable(uint32_t timeout);
+/* Manual configuration takes precedence over Arduino loop servicing.
+ * Returns 0 on success, -1 on timeout. A started watchdog cannot be stopped.
+ */
+extern int stm32l4_iwdg_enable(uint32_t timeout);
+extern bool stm32l4_iwdg_active(void);
+extern void stm32l4_iwdg_auto_enable(uint32_t timeout);
+extern void stm32l4_iwdg_auto_reset(void);
 
 // Reset the watchdog timer (feed the watchdog)
 static inline void stm32l4_iwdg_reset(void)

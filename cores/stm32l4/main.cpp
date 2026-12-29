@@ -19,6 +19,9 @@
 #define ARDUINO_MAIN
 #include "Arduino.h"
 #include "HardwareSerial.h"
+#if PROFFIEBOARD_WATCHDOG_MS > 0
+#include "stm32l4_iwdg.h"
+#endif
 
 
 void (*serialEventCallback)(void) = NULL;
@@ -128,10 +131,20 @@ extern "C" int main( void )
 
     setup();
 
+#if PROFFIEBOARD_WATCHDOG_MS > 0
+    // Let SD initialization and other startup work finish before arming.
+    stm32l4_iwdg_auto_enable(PROFFIEBOARD_WATCHDOG_MS);
+#endif
+
     for (;;)
     {
 	loop();
 	if (serialEventCallback) (*serialEventCallback)();
+#if PROFFIEBOARD_WATCHDOG_MS > 0
+	// Only a complete foreground pass shows progress. Interrupts may still
+	// be running when the sketch or a serial callback has stalled.
+	stm32l4_iwdg_auto_reset();
+#endif
     }
 
     return 0;
