@@ -48,6 +48,9 @@ public:
     int available() override;
     int read() override;
     int peek() override;
+    // Finish pending device writes under the same SD lock as write().
+    // Check the byte count too. Still call flush() and close().
+    bool waitWrite();
     void flush() override;
     size_t readBytes(char *buffer, size_t length)  override {
         return read((uint8_t*)buffer, length);

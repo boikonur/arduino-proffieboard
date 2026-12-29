@@ -11009,6 +11009,38 @@ int f_close(F_FILE *file)
     return status;
 }
 
+int f_wait_write(F_FILE *file)
+{
+    if (!file || !file->mode)
+    {
+        return F_ERR_NOTOPEN;
+    }
+    if (!(file->mode & DOSFS_FILE_MODE_WRITE))
+    {
+        return F_ERR_ACCESSDENIED;
+    }
+
+    /* Do not remount a missing volume to finish an old write. */
+    dosfs_volume_t *volume = DOSFS_FILE_VOLUME(file);
+    int status;
+    if (volume->state == DOSFS_VOLUME_STATE_MOUNTED)
+    {
+        /* Finish the transfer even after a short write. The device may
+         * report a delayed error through file->status during this call.
+         */
+        status = f_checkvolume();
+    }
+    else
+    {
+        status = (volume->state == DOSFS_VOLUME_STATE_CARDREMOVED) ? F_ERR_CARDREMOVED : F_ERR_UNUSABLE;
+    }
+    if (file->status == F_NO_ERROR)
+    {
+        file->status = status;
+    }
+    return file->status;
+}
+
 int f_flush(F_FILE *file)
 {
     int status = F_NO_ERROR;

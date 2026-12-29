@@ -204,6 +204,12 @@ extern F_FILE *f_open(const char *filename, const char *type);
 extern F_FILE *f_open_preallocated(const char *filename, uint32_t capacity);
 #endif
 extern int     f_close(F_FILE *file);
+#define DOSFS_HAS_WAIT_WRITE 1
+/* Under exclusive volume ownership, wait for writes submitted to the
+ * device and check this writer's status. Cached partial sectors and
+ * metadata still need f_flush and f_close. May block on the card.
+ */
+extern int     f_wait_write(F_FILE *file);
 extern int     f_flush(F_FILE *file);
 extern long    f_write(const void *buffer, long size, long count, F_FILE *file);
 extern long    f_read(void *buffer, long size, long count, F_FILE *file);
