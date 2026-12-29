@@ -94,6 +94,8 @@ Use `FSInfo64 space;` and check `DOSFS.info64(space)` before reading
 `space.totalBytes` or `space.usedBytes`. The original `FSInfo` layout is
 unchanged. On this 32-bit target `DOSFS.info(space32)` returns false and leaves
 the destination unchanged if either byte count exceeds 4,294,967,295.
+Mount checks that the volume fits the device and any enclosing partition,
+that the FAT can address the data area and that the FAT32 root is in range.
 A capacity query can scan the whole FAT. Keep it out of the audio loop.
 
 For a file read from start to finish, `DOSFS.open(path, "rS")` requests
@@ -130,6 +132,53 @@ uses ordinary reads even for OpenFast. A single prefetched stream can
 continue CMD18. Alternating files or writing interrupts that stream.
 The [full mixer tests](MAINTENANCE.md#full-proffieos-mixer) separate these
 cases. No request size guarantees a deadline on an arbitrary SD card.
+
+### Choosing when to save
+
+For replaceable settings, [DeferredSave](libraries/DeferredSave/README.md)
+keeps the newest snapshot in RAM until the application services it at idle.
+Use one foreground owner per destination. Block service during playback,
+other SD activity and host access. Inside the callback acquire ownership,
+recheck activity, save and confirm success before releasing ownership.
+A reset loses unsaved changes. Recordings, ordered writes and explicit
+saves still need their own checked path.
+
+### Preparing a file
+
+With contiguous allocation enabled, `DOSFS.openPreallocated(path, bytes)`
+and `f_open_preallocated(path, bytes)` create a new read/write file.
+Prepare it before playback. The search can scan the entire FAT. It needs
+consecutive free clusters and makes no card erase request. It does not
+depend on a particular card allocation unit, bus clock or speed rating.
+
+The file starts empty. The handle limits writes to the requested byte
+count and rejects seeks beyond EOF. Check every count, flush and close.
+A normal `r+` reopen keeps the chain but drops the handle's byte limit.
+Treat the reservation as private to the application. Other filesystems
+or repair tools may reclaim clusters beyond EOF. Unused sectors have
+not been cleared. A reservation cannot guarantee a write deadline.
+
+If the card is healthy but fragmented, use `DOSFS.open(path, "wx")`
+for ordinary create-only growth, or `"w+x"` for read/write. A failed
+open alone cannot tell an Arduino caller why the attempt failed. Stop
+on uncertain I/O or metadata errors. Never retry by truncating the path.
+The older comma-size syntax can issue an erase when allocating a new
+chain. It requires a positive decimal size within the 32-bit file limit.
+
+### Reading a file in small pieces
+
+Include `<DOSFSBufferedReader.h>` and give the caller a
+`DOSFSBufferedReader<4096> reader;` for forward reads that must leave the
+device available between calls. Use `reader.open(path)`, check the byte
+count returned by `reader.read(buffer, count)`, check `reader.error()`
+and close before handing off the volume. A failed refill can leave a
+short result. The reader owns an ordinary read-only handle and a buffer
+of the specified size in bytes. Use a whole number of 512-byte sectors
+and budget RAM for each reader. Avoid large automatic objects on a small
+stack. A refill costs more than a single-sector request. For occasional
+random reads, plain `"r"` avoids fetching unused sectors.
+
+See [the measurements and limitations](MAINTENANCE.md#sd-writes-during-playback).
 
 See [the storage cases](tests/CASES.md#storage-fault-experiments) for
 fault injection on simulated media and the physical throughput procedure.

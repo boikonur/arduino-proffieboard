@@ -159,6 +159,38 @@ Use HW-04 safeguards and a verified recovery image. Disable USB storage. Keep th
 2. Enumerate `*.wav` using `f_findfirst` and `f_findnext`. With the default path limit, a 256-byte pattern must return `F_ERR_TOOLONGNAME`. Reuse the search object with a valid wildcard and confirm normal iteration.
 3. Build with the standard configuration. Check that the pattern capacity equals `F_MAXPATH`, the offset of `find_clsno` remains 536 bytes and the size of `F_FIND` remains 544 bytes. Compare the firmware with a fixed build time.
 
+### SD-18 · Deferred settings · P0 · Review and Bench
+
+1. Run [SaveWhenIdle](../libraries/DeferredSave/examples/SaveWhenIdle/SaveWhenIdle.ino) with a RAM destination. Queue a burst of distinct values. Block service first with playback, then with the storage lock. No commit may start. Fail a commit, retry at idle and check the last value. During a callback, queue a newer value and call service recursively. The nested call must return Busy. The newer value must survive both success and failure of the outer call.
+2. Repeat SD-16 with two voices. At 1 ms intervals queue 4,096 snapshots containing a generation and the requested length growing in 4 KiB steps. Gate each service call with live amplifier, stream and lock state. Require zero callbacks into storage, zero short non-EOF mixer inputs and 4,095 superseded snapshots. After stopping, simulate a held lock and a failed callback before permitting a save.
+3. At idle, under exclusive ownership, regenerate and write a 16 MiB pattern from the latest snapshot. Require one successful commit, no pending change and full verification after remount. Repeat for overwrite at both speeds. Do not coalesce ordered data. Test reset with RAM only and verify the application reports pending work as volatile.
+
+### SD-19 · Create-only files and reservations · P0 · Review
+
+1. Use RAM FAT12, FAT16 and FAT32 media with one and two FATs. Vary cluster sizes, device allocation unit reports (including zero), free space, fragmentation and write protection. Reject erase requests in the device. Call `f_open_preallocated` with 1, 511, 512, 513 bytes and sizes just below, at and above a cluster boundary. An unused name with sufficient contiguous space must open at EOF zero. Require a consecutive chain rounded to clusters, no card erase, no reads of unwritten bytes and no seek beyond EOF.
+2. Write, flush, seek back, overwrite and verify the result independently. Exercise exact capacity and one byte beyond. Check the returned byte count, errors and logical length. Close and remount. Verify the data and the next free cluster. Reopen with `r+` and separately test the legacy decimal size suffix on an intact reservation. Reject invalid, zero or overflowing suffixes before truncation. Exercise partial overwrite near the FAT file size limit with sparse backing.
+3. Occupy alternate clusters. When no run fits, require no new directory entry or lost space. On known healthy fragmented media create with `wx`, `w+x` and `wx+` and verify normal growth across separate runs. Try existing names, case variants, long names spanning directory clusters, matching short aliases and more than nine similar prefixes. Verify the original data, open handle locks, neighbors, free count and both FAT copies after remount.
+4. Inject a delayed write failure before same-handle read, rewind, truncate and flush. Never publish an unconfirmed extension. After a successful truncate, fail a later write and check the released tail and last committed length. Exercise a full directory and failure during metadata I/O on independent copies. Stop on ambiguous errors and inspect the resulting volume offline.
+5. Mount valid and undersized FATs on unpartitioned media and on MBR partitions. Include layouts where the last FAT12 entry shares a byte. A valid volume must support the last two data clusters. Reject a partition extending past the device, a volume extending past its partition, too few FAT entries or an invalid FAT32 root before writing.
+
+### SD-20 · Ordinary 512-byte reads · P1 · Review and Bench
+
+1. With SD-15 safeguards alternate baseline and candidate ordinary reads on the same extent in one boot. Record at least seven passes per driver and speed. Compare median and tail latency, aggregate throughput, CRC and sync. Time command setup and the wait for the first FIFO data separately in additional instrumented runs.
+2. On the first SD-16 WAV file, alternate plain `r`, a 4 KiB `DOSFSBufferedReader` and `rS`. Issue 4,096 reads of 512 bytes per pass. Rotate the order for three passes each. Require CRC-32 527,027,528, no short reads and successful close. Compare wall time and I/O time, including close. Measure worst refill as well as median latency.
+3. Compare seeks at 0, 675, 44, 8,191, 20,000, 20,002, 1,024, six bytes before EOF and EOF against an independent ordinary handle. On simulated media cover every sector offset, fragmented files, read-only media, offsets above 2 GiB and interleaving with another writer. Assert alignment of direct transfers. Inject failed and short refills. Return only previously verified bytes and keep the error visible.
+
+### SD-21 · File preparation under playback load · P0 · Bench
+
+1. Apply SD-16 safeguards and controls. Compare growth, overwrite, a new 16 MiB reservation kept open, overwrite of that file, and a reservation closed while empty and reopened with `r+`. Check initial EOF and flush before playback. Record preparation separately. With the verified file present, a second reservation or exclusive create must fail without changing its contents.
+2. Use two voices and 4 KiB writes with a refill request after unlocking. Keep the 512-sample setting for the first series. Only if RAM permits, repeat with larger buffers and record the cost for every player slot. Test deferred saves separately. Count missed samples per voice and check the SAI and DMA counters independently.
+3. Remount and verify each generation. Repeat at both V3 speeds, across card models and on SPI where applicable. Log the first and longest write, longest read and run-to-run variation. Any missing sample fails that combination. Complete SD-16 cleanup and recovery. No passing run establishes a deadline for other cards.
+
+### SD-22 · Delayed transport failure during a lookup · P0 · Review
+
+1. Seed two sectors with a recognizable old pattern in a RAM device. Reserve a file over them. Flush the first sector of new data and start a second write with deferred completion. Trigger the stop from a different file's directory lookup.
+2. Fail the SPI stop or ready wait, SDMMC stop command, or subsequent status query. Also return a generic card error with a working transport. Let the device recover and the metadata read retry successfully. Require the original file to retain its first error. Check the transport still returns the fault for recovery and drops the completed owner.
+3. Check error, flush and close, then remount. Only the first sector may be visible. Repeat with a previously failed writer, no owner, write protection, ECC and clean status. Preserve existing status routing. Never inject these faults on a physical card.
+
 ## Arduino interfaces
 
 | ID and priority | Setup and procedure | Expected observation |
