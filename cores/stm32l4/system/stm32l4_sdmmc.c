@@ -195,13 +195,77 @@ static int stm32l4_sdmmc_receive(stm32l4_sdmmc_t *sdmmc, uint8_t index, uint32_t
 static int stm32l4_sdmmc_transmit(stm32l4_sdmmc_t *sdmmc, const uint8_t *data, uint32_t count, bool *p_check, bool stop);
 static int stm32l4_sdmmc_read_stop(stm32l4_sdmmc_t *sdmmc);
 static int stm32l4_sdmmc_write_stop(stm32l4_sdmmc_t *sdmmc);
-static int stm32l4_sdmmc_write_sync(stm32l4_sdmmc_t *sdmmc);
+static int stm32l4_sdmmc_write_sync(stm32l4_sdmmc_t *sdmmc, uint32_t response);
 
 static int stm32l4_sdmmc_idle(stm32l4_sdmmc_t *sdmmc, uint32_t *p_media);
 static int stm32l4_sdmmc_reset(stm32l4_sdmmc_t *sdmmc, uint32_t media);
 static int stm32l4_sdmmc_lock(stm32l4_sdmmc_t *sdmmc, int state, uint32_t address);
 static int stm32l4_sdmmc_unlock(stm32l4_sdmmc_t *sdmmc, int status);
 
+
+/* Allow margin beyond the 100/250 ms card timeouts. At the 400 kHz
+ * identification clock even a long command and response fit within 1 ms. */
+#define STM32L4_SDMMC_COMMAND_WAIT_MS 2
+#define STM32L4_SDMMC_READ_WAIT_MS    110
+#define STM32L4_SDMMC_WRITE_WAIT_MS   260
+
+/* A card can keep answering even if the millisecond tick is masked.
+ * A short command and response need at least 96 SD clocks. Budget
+ * twice that polling rate (and round up) so the elapsed-time check
+ * normally wins. Initialization sends two commands per attempt.
+ * Even the largest SDHC erase spans at most 2^27 allocation units
+ * of at most 63 seconds each, so the count fits in 64 bits.
+ */
+static uint64_t stm32l4_sdmmc_poll_limit(const stm32l4_sdmmc_t *sdmmc, uint64_t timeout, unsigned int commands)
+{
+    return (timeout + 1) * ((sdmmc->speed / (48000 * commands)) + 1);
+}
+
+/* The hardware timer only covers selected data-path states. Give it
+ * precedence, but also leave a finite exit if a completion flag never
+ * arrives. The poll budget covers a stopped SysTick (e.g. in an ISR).
+ * A batch has 256 peripheral reads, each loop taking at least four
+ * CPU cycles. Round up for clocks that are not a multiple of 1.024 MHz.
+ */
+static __attribute__((noinline,optimize("O3"))) uint32_t stm32l4_sdmmc_wait_slow(uint32_t mask, uint32_t busy, uint32_t timeout)
+{
+    uint32_t start = (uint32_t)armv7m_systick_millis();
+    uint32_t batches = ((SystemCoreClock / 1024000) + 1) * timeout;
+
+    do
+    {
+        unsigned int polls = 256;
+        do
+        {
+            uint32_t status = SDMMC1->STA;
+            if ((status & mask) != busy)
+            {
+                return status;
+            }
+        }
+        while (--polls);
+    }
+    while (--batches && (((uint32_t)armv7m_systick_millis() - start) < timeout));
+
+    return (mask & SDMMC_STA_CTIMEOUT) ? SDMMC_STA_CTIMEOUT : SDMMC_STA_DTIMEOUT;
+}
+
+/* Keep ordinary bursts free of clock reads and function calls. */
+static inline __attribute__((always_inline)) uint32_t stm32l4_sdmmc_wait(uint32_t mask, uint32_t busy, uint32_t timeout)
+{
+    unsigned int polls = 32;
+    do
+    {
+        uint32_t status = SDMMC1->STA;
+        if ((status & mask) != busy)
+        {
+            return status;
+        }
+    }
+    while (--polls);
+
+    return stm32l4_sdmmc_wait_slow(mask, busy, timeout);
+}
 
 static __attribute__((optimize("O3"))) uint32_t stm32l4_sdmmc_read_fifo(const stm32l4_sdmmc_t *sdmmc, uint8_t *data, uint32_t count, uint32_t *p_count)
 {
@@ -213,12 +277,7 @@ static __attribute__((optimize("O3"))) uint32_t stm32l4_sdmmc_read_fifo(const st
 	data32 = (uint32_t*)((void*)data);
 	data32_e = (uint32_t*)((void*)(data + count));
 
-	do
-	{
-	    sdmmc_sta = SDMMC1->STA;
-	}
-	while (!(sdmmc_sta & (SDMMC_STA_DBCKEND | STM32L4_SDMMC_RX_ERRORS)));
-	
+	sdmmc_sta = stm32l4_sdmmc_wait(SDMMC_STA_DBCKEND | STM32L4_SDMMC_RX_ERRORS, 0, STM32L4_SDMMC_READ_WAIT_MS);
 	if (sdmmc_sta & STM32L4_SDMMC_RX_ERRORS)
 	{
 	    goto failure;
@@ -243,28 +302,21 @@ static __attribute__((optimize("O3"))) uint32_t stm32l4_sdmmc_read_fifo(const st
 
 	do
 	{
-	    sdmmc_sta = SDMMC1->STA;
-	    
-	    if (sdmmc_sta & SDMMC_STA_RXFIFOHF)
+	    sdmmc_sta = stm32l4_sdmmc_wait(SDMMC_STA_RXFIFOHF | STM32L4_SDMMC_RX_ERRORS, 0, STM32L4_SDMMC_READ_WAIT_MS);
+	    if (sdmmc_sta & STM32L4_SDMMC_RX_ERRORS)
 	    {
-		data32[0] = SDMMC1->FIFO;
-		data32[1] = SDMMC1->FIFO;
-		data32[2] = SDMMC1->FIFO;
-		data32[3] = SDMMC1->FIFO;
-		data32[4] = SDMMC1->FIFO;
-		data32[5] = SDMMC1->FIFO;
-		data32[6] = SDMMC1->FIFO;
-		data32[7] = SDMMC1->FIFO;
-		
-		data32 += 8;
+		goto failure;
 	    }
-	    else
-	    {
-		if (sdmmc_sta & STM32L4_SDMMC_RX_ERRORS)
-		{
-		    goto failure;
-		}
-	    }
+
+	    data32[0] = SDMMC1->FIFO;
+	    data32[1] = SDMMC1->FIFO;
+	    data32[2] = SDMMC1->FIFO;
+	    data32[3] = SDMMC1->FIFO;
+	    data32[4] = SDMMC1->FIFO;
+	    data32[5] = SDMMC1->FIFO;
+	    data32[6] = SDMMC1->FIFO;
+	    data32[7] = SDMMC1->FIFO;
+	    data32 += 8;
 	}
 	while (data32 != data32_e);
 
@@ -274,29 +326,21 @@ static __attribute__((optimize("O3"))) uint32_t stm32l4_sdmmc_read_fifo(const st
 	
 	do
 	{
-	    sdmmc_sta = SDMMC1->STA;
-	    
-	    if (sdmmc_sta & SDMMC_STA_RXFIFOHF)
+	    sdmmc_sta = stm32l4_sdmmc_wait(SDMMC_STA_RXFIFOHF | STM32L4_SDMMC_RX_ERRORS, 0, STM32L4_SDMMC_READ_WAIT_MS);
+	    if (sdmmc_sta & STM32L4_SDMMC_RX_ERRORS)
 	    {
-		data32[0] = SDMMC1->FIFO;
-		data32[1] = SDMMC1->FIFO;
-		data32[2] = SDMMC1->FIFO;
-		data32[3] = SDMMC1->FIFO;
-		data32[4] = SDMMC1->FIFO;
-		data32[5] = SDMMC1->FIFO;
-		data32[6] = SDMMC1->FIFO;
-		data32[7] = SDMMC1->FIFO;
-		
-		data32 += 8;
+		goto failure;
 	    }
-	    else
-	    {
-		if (sdmmc_sta & STM32L4_SDMMC_RX_ERRORS)
-		{
-		    goto failure;
-		}
-	    }
-	    
+
+	    data32[0] = SDMMC1->FIFO;
+	    data32[1] = SDMMC1->FIFO;
+	    data32[2] = SDMMC1->FIFO;
+	    data32[3] = SDMMC1->FIFO;
+	    data32[4] = SDMMC1->FIFO;
+	    data32[5] = SDMMC1->FIFO;
+	    data32[6] = SDMMC1->FIFO;
+	    data32[7] = SDMMC1->FIFO;
+	    data32 += 8;
 	}
 	while (data32 != data32_e);
 
@@ -337,58 +381,42 @@ static __attribute__((optimize("O3"))) uint32_t stm32l4_sdmmc_write_fifo(const s
     {
 	data32_e = data32 + 128;
 	
-	do
+	sdmmc_sta = stm32l4_sdmmc_wait(SDMMC_STA_TXACT | STM32L4_SDMMC_TX_ERRORS, SDMMC_STA_TXACT, STM32L4_SDMMC_WRITE_WAIT_MS);
+	if (sdmmc_sta & STM32L4_SDMMC_TX_ERRORS)
 	{
-	    sdmmc_sta = SDMMC1->STA;
-	    
-	    if (sdmmc_sta & STM32L4_SDMMC_TX_ERRORS)
-	    {
-		goto failure;
-	    }
+	    goto failure;
 	}
-	while (sdmmc_sta & SDMMC_STA_TXACT);
-	
+
 	SDMMC1->DTIMER = sdmmc->write_timeout;
-	// SDMMC1->DTIMER = sdmmc->speed / (1000 / 250); /* 250ms timeout for SDHC */
 	SDMMC1->DLEN = 512;
 	SDMMC1->DCTRL = SDMMC_DCTRL_DBLOCKSIZE_512B | SDMMC_DCTRL_DTEN;
 	
 	do
 	{
-	    sdmmc_sta = SDMMC1->STA;
-
+	    sdmmc_sta = stm32l4_sdmmc_wait(SDMMC_STA_TXFIFOHE | STM32L4_SDMMC_TX_ERRORS, 0, STM32L4_SDMMC_WRITE_WAIT_MS);
 	    if (sdmmc_sta & STM32L4_SDMMC_TX_ERRORS)
 	    {
 		goto failure;
 	    }
 
-	    if (sdmmc_sta & SDMMC_STA_TXFIFOHE)
-	    {
-		SDMMC1->FIFO = data32[0];
-		SDMMC1->FIFO = data32[1];
-		SDMMC1->FIFO = data32[2];
-		SDMMC1->FIFO = data32[3];
-		SDMMC1->FIFO = data32[4];
-		SDMMC1->FIFO = data32[5];
-		SDMMC1->FIFO = data32[6];
-		SDMMC1->FIFO = data32[7];
-		
-		data32 += 8;
-	    }
+	    SDMMC1->FIFO = data32[0];
+	    SDMMC1->FIFO = data32[1];
+	    SDMMC1->FIFO = data32[2];
+	    SDMMC1->FIFO = data32[3];
+	    SDMMC1->FIFO = data32[4];
+	    SDMMC1->FIFO = data32[5];
+	    SDMMC1->FIFO = data32[6];
+	    SDMMC1->FIFO = data32[7];
+	    data32 += 8;
 	}
 	while (data32 != data32_e);
 	
-	do
+	sdmmc_sta = stm32l4_sdmmc_wait(SDMMC_STA_DBCKEND | STM32L4_SDMMC_TX_ERRORS, 0, STM32L4_SDMMC_WRITE_WAIT_MS);
+	if (sdmmc_sta & STM32L4_SDMMC_TX_ERRORS)
 	{
-	    sdmmc_sta = SDMMC1->STA;
-
-	    if (sdmmc_sta & STM32L4_SDMMC_TX_ERRORS)
-	    {
-		goto failure;
-	    }
+	    goto failure;
 	}
-	while (!(sdmmc_sta & SDMMC_STA_DBCKEND));
-	
+
 	SDMMC1->ICR = STM32L4_SDMMC_CLEAR_DATA;
 	
 	count -= 512;
@@ -481,8 +509,6 @@ static void stm32l4_sdmmc_mode(stm32l4_sdmmc_t *sdmmc, uint32_t mode)
 	    
 	    SDMMC1->CLKCR = (120 - 2) | SDMMC_CLKCR_CLKEN | SDMMC_CLKCR_HWFC_EN;
 
-	    armv7m_core_udelay(250);
-
 	    speed = 400000;
 
 	    omask = 0x31;
@@ -528,6 +554,13 @@ static void stm32l4_sdmmc_mode(stm32l4_sdmmc_t *sdmmc, uint32_t mode)
 	stm32l4_gpio_pin_configure(GPIO_PIN_PC12_SDMMC1_CK, (GPIO_PUPD_NONE   | GPIO_OTYPE_PUSHPULL | ((omask & 0x10) ? omode : (GPIO_OSPEED_LOW | GPIO_MODE_INPUT))));
 	stm32l4_gpio_pin_configure(GPIO_PIN_PD2_SDMMC1_CMD, (GPIO_PUPD_PULLUP | GPIO_OTYPE_PUSHPULL | ((omask & 0x20) ? omode : (GPIO_OSPEED_LOW | GPIO_MODE_INPUT))));
 
+	if (mode == STM32L4_SDMMC_MODE_IDENTIFY)
+	{
+	    /* Give the card at least 74 clocks before CMD0. At 400 kHz
+	     * the 250 us wait only counts once CK and CMD reach the pins. */
+	    armv7m_core_udelay(250);
+	}
+
 	sdmmc->speed = speed;
 	sdmmc->read_timeout  = (speed / (1000 / 100)) + 4114;
 	sdmmc->write_timeout = (speed / (1000 / 250)) + 4114;
@@ -552,22 +585,8 @@ static int stm32l4_sdmmc_command(stm32l4_sdmmc_t *sdmmc, uint8_t index, const ui
 	SDMMC1->ARG = argument;
 	SDMMC1->CMD = index | wait | SDMMC_CMD_CPSMEN;
     
-	if (wait == SD_WAIT_RESPONSE_NONE)
-	{
-	    do
-	    {
-		sdmmc_sta = SDMMC1->STA;
-	    }
-	    while (!(sdmmc_sta & (SDMMC_STA_CMDSENT | SDMMC_STA_CTIMEOUT)));
-	}
-	else
-	{
-	    do
-	    {
-		sdmmc_sta = SDMMC1->STA;
-	    }
-	    while (!(sdmmc_sta & (SDMMC_STA_CMDREND | SDMMC_STA_CCRCFAIL | SDMMC_STA_CTIMEOUT)));
-	}
+	uint32_t mask = (wait == SD_WAIT_RESPONSE_NONE) ? SDMMC_STA_CMDSENT : (SDMMC_STA_CMDREND | SDMMC_STA_CCRCFAIL);
+	sdmmc_sta = stm32l4_sdmmc_wait(mask | SDMMC_STA_CTIMEOUT, 0, STM32L4_SDMMC_COMMAND_WAIT_MS);
 
 	SDMMC1->ICR = SDMMC_ICR_CMDSENTC | SDMMC_ICR_CMDRENDC | SDMMC_ICR_CTIMEOUTC | SDMMC_ICR_CCRCFAILC;
 
@@ -826,8 +845,10 @@ static int stm32l4_sdmmc_transmit(stm32l4_sdmmc_t *sdmmc, const uint8_t *data, u
 	{
 	    sdmmc->state = STM32L4_SDMMC_STATE_WRITE_STOP;
 
-	    response = 0;
+	    /* A multi-block error can already be reported and cleared by CMD12. */
+	    response = stop ? 0 : (SDMMC1->RESP1 & SD_R1_CURRENT_ERROR_MASK);
 
+	    uint64_t polls = stm32l4_sdmmc_poll_limit(sdmmc, 250, 1);
 	    millis = armv7m_systick_millis();
 
 	    do
@@ -849,7 +870,7 @@ static int stm32l4_sdmmc_transmit(stm32l4_sdmmc_t *sdmmc, const uint8_t *data, u
 		    }
 		    else
 		    {
-			if (((uint32_t)armv7m_systick_millis() - millis) > 250)
+			if (!--polls || (((uint32_t)armv7m_systick_millis() - millis) > 250))
 			{
 			    STM32L4_SDMMC_STATISTICS_COUNT(sdcard_transmit_timeout2);
 
@@ -952,20 +973,27 @@ static int stm32l4_sdmmc_write_stop(stm32l4_sdmmc_t *sdmmc)
     if (status == F_NO_ERROR)
     {
 	sdmmc->state = STM32L4_SDMMC_STATE_WRITE_STOP;
+
+	/* R1 write errors are cleared on read. Finish a failed stop now,
+	 * even if the caller normally defers CMD13 until the next lock. */
+	uint32_t errors = SDMMC1->RESP1 & SD_R1_CURRENT_ERROR_MASK;
+	if (errors)
+	{
+	    status = stm32l4_sdmmc_write_sync(sdmmc, errors);
+	}
     }
 
     return status;
 }
 
-static int stm32l4_sdmmc_write_sync(stm32l4_sdmmc_t *sdmmc)
+static int stm32l4_sdmmc_write_sync(stm32l4_sdmmc_t *sdmmc, uint32_t response)
 {
     int status = F_NO_ERROR;
-    uint32_t response, millis;
+    uint32_t millis;
 
     STM32L4_SDMMC_STATISTICS_COUNT(sdcard_write_sync);
 
-    response = 0;
-
+    uint64_t polls = stm32l4_sdmmc_poll_limit(sdmmc, 250, 1);
     millis = armv7m_systick_millis();
 
     do
@@ -978,20 +1006,24 @@ static int stm32l4_sdmmc_write_sync(stm32l4_sdmmc_t *sdmmc)
 		    
 	    if ((SDMMC1->RESP1 & SD_R1_CURRENT_STATE_MASK) != SD_R1_CURRENT_STATE_PRG)
 	    {
-		while (SDMMC1->STA & SDMMC_STA_TXACT)
-		{
-		}
-		
+		uint32_t sdmmc_sta = stm32l4_sdmmc_wait(SDMMC_STA_TXACT | STM32L4_SDMMC_TX_ERRORS, SDMMC_STA_TXACT, STM32L4_SDMMC_WRITE_WAIT_MS);
 		SDMMC1->DCTRL = 0;
 		SDMMC1->ICR = STM32L4_SDMMC_CLEAR_DATA;
-		
-		sdmmc->state = STM32L4_SDMMC_STATE_READY;
-		
+
+		if (sdmmc_sta & STM32L4_SDMMC_TX_ERRORS)
+		{
+		    status = F_ERR_ONDRIVE;
+		}
+		else
+		{
+		    sdmmc->state = STM32L4_SDMMC_STATE_READY;
+		}
+
 		break;
 	    }
 	    else
 	    {
-		if (((uint32_t)armv7m_systick_millis() - millis) > 250)
+		if (!--polls || (((uint32_t)armv7m_systick_millis() - millis) > 250))
 		{
 		    STM32L4_SDMMC_STATISTICS_COUNT(sdcard_transmit_timeout2);
 		    
@@ -1153,6 +1185,7 @@ static int stm32l4_sdmmc_reset(stm32l4_sdmmc_t *sdmmc, uint32_t media)
      * 1000ms to complete this initialization process.
      */
 
+    uint64_t polls = stm32l4_sdmmc_poll_limit(sdmmc, 1000, 2);
     millis = armv7m_systick_millis();
     
     do
@@ -1183,7 +1216,7 @@ static int stm32l4_sdmmc_reset(stm32l4_sdmmc_t *sdmmc, uint32_t media)
 		    break;
 		}
 		    
-		if (((uint32_t)armv7m_systick_millis() - millis) > 1000)
+		if (!--polls || (((uint32_t)armv7m_systick_millis() - millis) > 1000))
 		{
 		    status = F_ERR_ONDRIVE;
 		}
@@ -1447,11 +1480,11 @@ static int stm32l4_sdmmc_lock(stm32l4_sdmmc_t *sdmmc, int state, uint32_t addres
 		    }
 		}
 
-		if (sdmmc->state == STM32L4_SDMMC_STATE_WRITE_STOP)
+		if ((status == F_NO_ERROR) && (sdmmc->state == STM32L4_SDMMC_STATE_WRITE_STOP))
 		{
 		    if (state != STM32L4_SDMMC_STATE_WRITE_STOP)
 		    {
-			status = stm32l4_sdmmc_write_sync(sdmmc);
+			status = stm32l4_sdmmc_write_sync(sdmmc, 0);
 		    }
 		}
 	    }
@@ -1576,14 +1609,25 @@ static int stm32l4_sdmmc_erase(void *context, uint32_t address, uint32_t length)
 {
     stm32l4_sdmmc_t *sdmmc = (stm32l4_sdmmc_t*)context;
     int status = F_NO_ERROR;
-    uint32_t au_start, au_end, timeout, response, millis;
+    uint32_t au_start, au_end, response;
+    uint64_t timeout, millis;
+
+    if (!length)
+    {
+        return F_NO_ERROR;
+    }
 
     if (sdmmc->erase_size)
     {
-	au_start = address / sdmmc->au_size;
-	au_end   = ((address + length + (sdmmc->au_size -1)) / sdmmc->au_size);
+	uint32_t last = address + (length - 1);
+	if (last < address)
+	{
+	    return F_ERR_INVALIDSECTOR;
+	}
 
-	timeout = ((sdmmc->erase_timeout * (au_end - au_start)) / sdmmc->erase_size) + sdmmc->erase_offset;
+	au_start = address / sdmmc->au_size;
+	au_end = last / sdmmc->au_size + 1;
+	timeout = ((uint64_t)sdmmc->erase_timeout * (au_end - au_start)) / sdmmc->erase_size + sdmmc->erase_offset;
 
 	if (timeout < 1000)
 	{
@@ -1595,7 +1639,7 @@ static int stm32l4_sdmmc_erase(void *context, uint32_t address, uint32_t length)
 	    timeout += 250;
 	}
 
-	if ((address + length) != (au_end * sdmmc->au_size))
+	if ((last % sdmmc->au_size) != (sdmmc->au_size - 1))
 	{
 	    timeout += 250;
 	}
@@ -1608,7 +1652,7 @@ static int stm32l4_sdmmc_erase(void *context, uint32_t address, uint32_t length)
 	
 	    if (status == F_NO_ERROR)
 	    {
-		status = stm32l4_sdmmc_command(sdmmc, SD_CMD_ERASE_WR_BLK_END_ADDR, ((address + length -1) << sdmmc->shift), SD_WAIT_RESPONSE_SHORT);
+		status = stm32l4_sdmmc_command(sdmmc, SD_CMD_ERASE_WR_BLK_END_ADDR, (last << sdmmc->shift), SD_WAIT_RESPONSE_SHORT);
 	
 		if (status == F_NO_ERROR)
 		{
@@ -1618,6 +1662,7 @@ static int stm32l4_sdmmc_erase(void *context, uint32_t address, uint32_t length)
 		    {
 			response = 0;
 
+			uint64_t polls = stm32l4_sdmmc_poll_limit(sdmmc, timeout, 1);
 			millis = armv7m_systick_millis();
 		    
 			do
@@ -1634,7 +1679,7 @@ static int stm32l4_sdmmc_erase(void *context, uint32_t address, uint32_t length)
 				}
 				else
 				{
-				    if (((uint32_t)armv7m_systick_millis() - millis) > timeout)
+				    if (!--polls || ((armv7m_systick_millis() - millis) > timeout))
 				    {
 					STM32L4_SDMMC_STATISTICS_COUNT(sdcard_erase_timeout);
 
@@ -1691,6 +1736,11 @@ static int stm32l4_sdmmc_read(void *context, uint32_t address, uint8_t *data, ui
 #if (DOSFS_CONFIG_SDCARD_CRC == 1) && (DOSFS_CONFIG_SDCARD_DATA_RETRIES != 0)
     unsigned int retries = DOSFS_CONFIG_SDCARD_DATA_RETRIES;
 #endif /* (DOSFS_CONFIG_SDCARD_CRC == 1) && (DOSFS_CONFIG_SDCARD_DATA_RETRIES != 0) */
+
+    if (!length)
+    {
+        return F_NO_ERROR;
+    }
 
     if (!prefetch && (length == 1))
     {
@@ -1862,6 +1912,11 @@ static int stm32l4_sdmmc_write(void *context, uint32_t address, const uint8_t *d
     unsigned int retries = DOSFS_CONFIG_SDCARD_DATA_RETRIES;
 #endif /* (DOSFS_CONFIG_SDCARD_CRC == 1) && (DOSFS_CONFIG_SDCARD_DATA_RETRIES != 0) */
 
+    if (!length)
+    {
+        return F_NO_ERROR;
+    }
+
     if ((p_status == NULL) && (length == 1))
     {
 	status = stm32l4_sdmmc_lock(sdmmc, STM32L4_SDMMC_STATE_READY, 0);
@@ -1904,7 +1959,7 @@ static int stm32l4_sdmmc_write(void *context, uint32_t address, const uint8_t *d
 			    address++;
 			    length--;
 
-			    status = stm32l4_sdmmc_write_sync(sdmmc);
+			    status = stm32l4_sdmmc_write_sync(sdmmc, 0);
 			}
 		    }
 		}
@@ -2018,7 +2073,7 @@ static int stm32l4_sdmmc_write(void *context, uint32_t address, const uint8_t *d
 				
 				if (status == F_NO_ERROR)
 				{
-				    status = stm32l4_sdmmc_write_sync(sdmmc);
+				    status = stm32l4_sdmmc_write_sync(sdmmc, 0);
 				}
 			    }
 			}

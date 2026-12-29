@@ -254,7 +254,7 @@ static void stm32l4_sdspi_select(stm32l4_sdspi_t *sdspi);
 static void stm32l4_sdspi_deselect(stm32l4_sdspi_t *sdspi);
 static void stm32l4_sdspi_mode(stm32l4_sdspi_t *sdspi, uint32_t mode);
 static int stm32l4_sdspi_command(stm32l4_sdspi_t *sdspi, uint8_t index, uint32_t argument, uint32_t wait);
-static int stm32l4_sdspi_wait_ready(stm32l4_sdspi_t *sdspi, uint32_t timeout);
+static int stm32l4_sdspi_wait_ready(stm32l4_sdspi_t *sdspi, uint64_t timeout);
 static int stm32l4_sdspi_receive(stm32l4_sdspi_t *sdspi, uint8_t *data, uint32_t count, uint32_t *p_count);
 static int stm32l4_sdspi_transmit(stm32l4_sdspi_t *sdspi, uint8_t start, const uint8_t *data, uint32_t count, bool *p_check);
 static int stm32l4_sdspi_read_stop(stm32l4_sdspi_t *sdspi);
@@ -581,15 +581,15 @@ static void stm32l4_sdspi_mode(stm32l4_sdspi_t *sdspi, uint32_t mode)
 }
 
 /*
- * stm32l4_sdspi_wait_ready(stm32l4_sdspi_t *sdspi, uint32_t timeout)
+ * stm32l4_sdspi_wait_ready(stm32l4_sdspi_t *sdspi, uint64_t timeout)
  *
  * Wait till DO transitions from BUSY (0x00) to READY (0xff).
  */
 
-static int stm32l4_sdspi_wait_ready(stm32l4_sdspi_t *sdspi, uint32_t timeout)
+static int stm32l4_sdspi_wait_ready(stm32l4_sdspi_t *sdspi, uint64_t timeout)
 {
     int status = F_NO_ERROR;
-    uint32_t millis;
+    uint64_t millis;
     uint8_t token;
 
     /* While waiting for non busy (not 0x00) the host can
@@ -611,7 +611,7 @@ static int stm32l4_sdspi_wait_ready(stm32l4_sdspi_t *sdspi, uint32_t timeout)
             break;
         }
 
-	if (((uint32_t)armv7m_systick_millis() - millis) > timeout)
+	if ((armv7m_systick_millis() - millis) > timeout)
 	{
 	    status = F_ERR_ONDRIVE;
 	}
@@ -1182,10 +1182,19 @@ static int stm32l4_sdspi_idle(stm32l4_sdspi_t *sdspi, uint32_t *p_media)
 		status = F_ERR_INVALIDMEDIA;
 	    }
 	}
-	else
+	else if (sdspi->response[0] == (SD_R1_IN_IDLE_STATE | SD_R1_ILLEGAL_COMMAND))
 	{
+	    /* Only a legacy card's explicit rejection of CMD8 selects SDSC. */
 	    media = DOSFS_MEDIA_SDSC;
 	}
+	else
+	{
+	    status = F_ERR_ONDRIVE;
+	}
+    }
+    else
+    {
+	status = F_ERR_ONDRIVE;
     }
 
     if (status == F_NO_ERROR)
@@ -1309,13 +1318,13 @@ static int stm32l4_sdspi_reset(stm32l4_sdspi_t *sdspi, uint32_t media)
 	stm32l4_sdspi_mode(sdspi, STM32L4_SDSPI_MODE_DATA_TRANSFER);
 
 #if (DOSFS_CONFIG_SDCARD_CRC == 1)
-	if (status == F_NO_ERROR)
-	{
-	    status  = stm32l4_sdspi_command(sdspi, SD_CMD_CRC_ON_OFF, 1, 0);
-	}
+	status = stm32l4_sdspi_command(sdspi, SD_CMD_CRC_ON_OFF, 1, 0);
 #endif /* (DOSFS_CONFIG_SDCARD_CRC == 1) */
 
-	status = stm32l4_sdspi_command(sdspi, SD_CMD_SEND_CID, 0, 0);
+	if (status == F_NO_ERROR)
+	{
+	    status = stm32l4_sdspi_command(sdspi, SD_CMD_SEND_CID, 0, 0);
+	}
 	
 	if (status == F_NO_ERROR)
 	{
@@ -1618,14 +1627,27 @@ static int stm32l4_sdspi_erase(void *context, uint32_t address, uint32_t length)
 {
     stm32l4_sdspi_t *sdspi = (stm32l4_sdspi_t*)context;
     int status = F_NO_ERROR;
-    uint32_t au_start, au_end, timeout;
+    uint32_t au_start, au_end;
+    uint64_t timeout;
+
+    if (!length)
+    {
+        return F_NO_ERROR;
+    }
 
     if (sdspi->erase_size)
     {
-	au_start = address / sdspi->au_size;
-	au_end   = ((address + length + (sdspi->au_size -1)) / sdspi->au_size);
+	uint32_t last = address + (length - 1);
+	if (last < address)
+	{
+	    return F_ERR_INVALIDSECTOR;
+	}
 
-	timeout = ((sdspi->erase_timeout * (au_end - au_start)) / sdspi->erase_size) + sdspi->erase_offset;
+	/* Count the last occupied unit without rounding the end address
+	 * past UINT32_MAX. Widen the time product before dividing it. */
+	au_start = address / sdspi->au_size;
+	au_end = last / sdspi->au_size + 1;
+	timeout = ((uint64_t)sdspi->erase_timeout * (au_end - au_start)) / sdspi->erase_size + sdspi->erase_offset;
 
 	if (timeout < 1000)
 	{
@@ -1637,7 +1659,7 @@ static int stm32l4_sdspi_erase(void *context, uint32_t address, uint32_t length)
 	    timeout += 250;
 	}
 
-	if ((address + length) != (au_end * sdspi->au_size))
+	if ((last % sdspi->au_size) != (sdspi->au_size - 1))
 	{
 	    timeout += 250;
 	}
@@ -1650,7 +1672,7 @@ static int stm32l4_sdspi_erase(void *context, uint32_t address, uint32_t length)
 	
 	    if (status == F_NO_ERROR)
 	    {
-		status = stm32l4_sdspi_command(sdspi, SD_CMD_ERASE_WR_BLK_END_ADDR, ((address + length -1) << sdspi->shift), 0);
+		status = stm32l4_sdspi_command(sdspi, SD_CMD_ERASE_WR_BLK_END_ADDR, (last << sdspi->shift), 0);
 	
 		if (status == F_NO_ERROR)
 		{
@@ -1715,6 +1737,11 @@ static int stm32l4_sdspi_read(void *context, uint32_t address, uint8_t *data, ui
 #if (DOSFS_CONFIG_SDCARD_CRC == 1) && (DOSFS_CONFIG_SDCARD_DATA_RETRIES != 0)
     unsigned int retries = DOSFS_CONFIG_SDCARD_DATA_RETRIES;
 #endif /* (DOSFS_CONFIG_SDCARD_CRC == 1) && (DOSFS_CONFIG_SDCARD_DATA_RETRIES != 0) */
+
+    if (!length)
+    {
+        return F_NO_ERROR;
+    }
 
     if (!prefetch && (length == 1))
     {
@@ -1868,6 +1895,11 @@ static int stm32l4_sdspi_write(void *context, uint32_t address, const uint8_t *d
 #if (DOSFS_CONFIG_SDCARD_CRC == 1) && (DOSFS_CONFIG_SDCARD_DATA_RETRIES != 0)
     unsigned int retries = DOSFS_CONFIG_SDCARD_DATA_RETRIES;
 #endif /* (DOSFS_CONFIG_SDCARD_CRC == 1) && (DOSFS_CONFIG_SDCARD_DATA_RETRIES != 0) */
+
+    if (!length)
+    {
+        return F_NO_ERROR;
+    }
 
     if ((p_status == NULL) && (length == 1))
     {
