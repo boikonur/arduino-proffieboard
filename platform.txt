@@ -110,7 +110,7 @@ recipe.output.save_file={build.project_name}.{build.variant}.iap
 
 ## Compute size
 recipe.size.pattern="{compiler.path}{compiler.size.cmd}" -A "{build.path}/{build.project_name}.elf"
-recipe.size.regex=^\.(?:boot|text|rodata|data|rodata2|data2|backup)\s+([0-9]+).*
+recipe.size.regex=^\.(?:boot|text|rodata|ARM\.extab|ARM\.exidx|data|rodata2|data2|backup)\s+([0-9]+).*
 
 
 # Uploader tools
