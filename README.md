@@ -27,49 +27,15 @@ at 24 MHz. The saved `sdspi` option also uses standard-speed SDIO on V3.
 
 ## 🚀 Upload ProffieOS from Arduino IDE
 
-1. Open `ProffieOS.ino` and check that your configuration matches the physical board.
-2. Connect the board with a USB data cable. Under **Tools → Board**, select your Proffieboard version from this fork. Under **Tools → Port**, select its serial port.
-3. On Windows with V3, choose **Tools → Uploader → Proffie Fast**. If the menu is missing, click **Tools → Reload Board Data** and reselect the board from this fork.
-4. Click **Upload**. Watch **Erase** and **Download** fill one line each. Wait for Arduino to report success and the board to reconnect.
+1. Open `ProffieOS.ino` and check your saber configuration.
+2. Connect one board by USB. Select **Tools → Board** and **Tools → Port**.
+3. On Windows V3, choose **Tools → Uploader → Proffie Fast**.
+4. Click **Upload** and wait for the board to reconnect.
 
-### ⚡ Which uploader should I choose?
+**V3 settings:** Serial · SDIO High Speed · 80 MHz · Half CPU Speed · Smallest Code
 
-| Windows V3 option | When to use it | Flash time |
-| --- | --- | ---: |
-| **Proffie Fast** (default) | Everyday uploads. Uses USB retries instead of timed waits. | 5.33 s |
-| **Proffie Default** | Try this if Fast stalls. Honors erase and write delays while busy. | 16.44 s |
-| **Original dfu-util 0.9** | Restore the previous upload behavior. | 58.15 s |
-
-One V3 running the same 211,688-byte image, timed separately from compilation and verification.
-Both new modes passed a full 512 KiB readback comparison. V1, V2, Linux and macOS keep their existing uploaders.
-If `proffie-dfu.exe` is missing, Windows uses the original tool. After a failed transfer, select the fallback and upload again.
-
-### 🛠️ V3 settings for a typical ProffieOS build
-
-| Tools menu | Selection | Purpose |
-| --- | --- | --- |
-| SD Card Interface | SDIO High Speed | Read sound fonts from the SD card. |
-| Compiler Optimization | Smallest Code | Save flash space for styles and presets. |
-| CPU Speed | 80 MHz | Set the processor clock. |
-| Peripheral Bus Speed | Half CPU Speed | Run the peripheral buses at 40 MHz with an 80 MHz CPU. |
-| USB Functions | Serial | Enable Serial Monitor and automatic bootloader entry. |
-
-### USB setup and troubleshooting
-
-Connect only the intended STM32 board in DFU mode. Other STM32 products share
-the USB ID `0483:df11`. The uploader cannot identify the physical board from that
-ID alone. It checks immediately and then once per second for up to ten retries.
-If it times out, check the USB connection, DFU driver or permissions, and boot
-mode. A 1200-baud reset requires a running sketch with USB serial enabled.
-
-Use the full `.dfu` image for a USB DFU upload. The `.iap` file omits the first
-1 KiB containing the reset stub. An application-only update cannot replace that
-stub. A completed progress bar shows bytes transferred. Check the final exit
-status for errors.
-
-See the [ProffieOS setup guide](https://pod.hubbe.net/proffieboard-setup.html) for USB and driver setup.
-The bundled [Linux rules](drivers/linux/49-proffieboard.rules) and
-[Windows serial driver definition](drivers/windows/proffieboard-cdc-acm.inf) cover all three boards.
+**Upload stalled?** Try **Proffie Default**, then **Original dfu-util 0.9**.
+[USB setup and drivers](https://pod.hubbe.net/proffieboard-setup.html)
 
 ## Rebuilding the system libraries
 
