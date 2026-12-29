@@ -69,10 +69,12 @@ public:
         size_t copied = 0;
         while (copied < count && position_ < length_) {
             if (position_ == end_) {
-                // Align the end of the first refill after an unaligned seek.
-                size_t n = Bytes - (position_ % F_SECTOR_SIZE);
+                // Keep each sector aligned in memory even when DOSFS first
+                // copies a partial sector after an unaligned seek.
+                const size_t skip = position_ % F_SECTOR_SIZE;
+                size_t n = Bytes - skip;
                 if (n > length_ - position_) n = length_ - position_;
-                long got = f_read(data_, 1, n, file_);
+                long got = f_read(data_ + skip, 1, n, file_);
                 error_ = f_error(file_);
                 if (error_ || got != static_cast<long>(n)) {
                     // A partial refill may indicate a late transport error.
@@ -84,7 +86,8 @@ public:
             }
             size_t n = end_ - position_;
             if (n > count - copied) n = count - copied;
-            memcpy(dst + copied, data_ + (position_ - start_), n);
+            const size_t index = (start_ % F_SECTOR_SIZE) + (position_ - start_);
+            memcpy(dst + copied, data_ + index, n);
             position_ += n;
             copied += n;
         }
