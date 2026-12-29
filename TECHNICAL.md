@@ -133,6 +133,25 @@ continue CMD18. Alternating files or writing interrupts that stream.
 The [full mixer tests](MAINTENANCE.md#full-proffieos-mixer) separate these
 cases. No request size guarantees a deadline on an arbitrary SD card.
 
+### Waiting for submitted writes
+
+A successful block write can leave the card programming data. The next
+read may have to wait for completion. To keep that wait in the foreground,
+call `File::waitWrite()` immediately after `write()` while you still own the
+SD lock. Call it even on a short write. Check both the byte count and the
+boolean result before proceeding. A false result sets the file's sticky
+`getWriteError()` flag. Stop writing on failure.
+
+The C equivalent, `f_wait_write(file)`, returns `F_NO_ERROR` on success.
+It waits for the device and checks the writer's status, including errors
+delivered during the wait. A volume check alone can miss a per-file error.
+Both interfaces support preallocated files. Check `DOSFS_HAS_WAIT_WRITE`
+when building against older cores.
+
+This wait can block for as long as the card takes to finish. It leaves
+cached partial sectors and file metadata for the normal flush and close
+path. Check those operations too. See [SD-27](tests/CASES.md#storage-fault-experiments).
+
 ### Choosing when to save
 
 For replaceable settings, [DeferredSave](libraries/DeferredSave/README.md)

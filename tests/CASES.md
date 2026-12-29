@@ -216,6 +216,12 @@ Use HW-04 safeguards and a verified recovery image. Disable USB storage. Keep th
 3. Before playback, reserve then reopen an empty file. Add two measured waits at 1 and 10 MiB under the foreground lock with interrupts running. Use 20 ms at seven voices, 45 ms at four and 120 ms at two. Report these separately from natural stalls. Repeat SD-24 with seven voices, verify scratch files before removal and check the original free space, inventory and FATs.
 4. In simulation compare 16, 20, 22 and 24 KiB budgets across mono and stereo, varying clip offsets. Drop from seven to two voices and lock immediately. Expect both survivors to recover their larger shares and preserve byte order. Add the other voices back. Include very long stalls to verify orderly recovery beyond capacity, fixed overrides, disabled caching, older cores, fragmented volumes and SPI builds. Measure memory on the final configuration.
 
+### SD-27 · Waiting for submitted writes · P0 · Review
+
+1. On a RAM device submit a 4 KiB aligned write to an ordinary file. Under the same exclusive SD lock call `f_wait_write` before the next read. Repeat with sequential and random modes and an open reservation. Require a blocking device sync, unchanged file offset and length, and no new data or metadata writes during the wait. Repeat with a partial sector. Flush, close, remount and verify the bytes.
+2. Repeat SD-22 with the second write still pending. Deliver a file error during a successful device sync, then separately fail the sync. Require the wait, file status and close to report failure. Preserve the first error on repeated waits. Remount the reservation and verify only the previously flushed length is visible.
+3. Reject a closed or read-only handle without device I/O. Simulate a removed volume and verify the wait never mounts it. At the Arduino interface, overrun a reservation by one byte. Confirm a short count and a false `waitWrite()` result even if the device sync succeeds. Repeat with a delayed error after a full count. Check `getWriteError()` on the same File after close.
+
 ## Arduino interfaces
 
 | ID and priority | Setup and procedure | Expected observation |
