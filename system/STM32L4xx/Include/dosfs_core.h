@@ -344,7 +344,8 @@ struct _dosfs_file_t {
     uint8_t                 mode;
     uint8_t                 flags;
     volatile uint8_t        status;
-    uint8_t                 reserved[3];    /* unused for now */
+    uint8_t                 reserved;
+    uint16_t                read_run;       /* verified consecutive links after clsno */
     uint16_t                dir_index;      /* index within directory where primary dir entry resides */
     uint32_t                dir_clsno;      /* clsno where primary dir entry resides */ 
     uint32_t                first_clsno;    /* dir_clsno_hi/dir_clsno_lo from dir entry */

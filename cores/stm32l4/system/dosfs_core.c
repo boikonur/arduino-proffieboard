@@ -7279,6 +7279,8 @@ static int dosfs_file_seek(dosfs_volume_t *volume, dosfs_file_t *file, uint32_t 
     int status = F_NO_ERROR;
     uint32_t clsno, clscnt, offset;
 
+    file->read_run = 0;
+
     if ((file->mode & DOSFS_FILE_MODE_WRITE) && ((file->position & ~DOSFS_BLK_MASK) != (position & ~DOSFS_BLK_MASK)))
     {
 	status = dosfs_data_cache_flush(volume, file);
@@ -8143,6 +8145,7 @@ static int dosfs_file_open(dosfs_volume_t *volume, const char *filename, uint32_
 			    {
 				file->status = F_NO_ERROR;
 				file->position = 0;
+				file->read_run = 0;
 				file->last_clsno = DOSFS_CLSNO_NONE;
 
 				if (file->first_clsno == DOSFS_CLSNO_NONE)
@@ -8282,12 +8285,62 @@ static int dosfs_file_close(dosfs_volume_t *volume, dosfs_file_t *file)
     return status;
 }
 
+/* A write to another file can evict the single FAT sector between
+ * successive audio reads. Keep only the contiguous links verified in
+ * the current sector. A read-only file excludes writers until close.
+ */
+static int dosfs_file_read_next(dosfs_volume_t *volume, dosfs_file_t *file, uint32_t *clsno, uint16_t *run)
+{
+    if (*run)
+    {
+        (*run)--;
+        (*clsno)++;
+        return F_NO_ERROR;
+    }
+
+    int status = dosfs_cluster_chain_seek(volume, *clsno, 1, clsno);
+
+#if (DOSFS_CONFIG_FAT_CACHE_ENTRIES == 1)
+    if ((status == F_NO_ERROR) && !(file->mode & DOSFS_FILE_MODE_WRITE) &&
+        (volume->type != DOSFS_VOLUME_TYPE_FAT12))
+    {
+        uint32_t slots = DOSFS_BLK_SIZE >> volume->type;
+        uint32_t block = volume->fat1_blkno + (*clsno >> (DOSFS_BLK_SHIFT - volume->type));
+
+        if (volume->fat_cache.blkno == block)
+        {
+            const void *data = volume->fat_cache.data;
+            uint32_t index = *clsno & (slots - 1);
+            uint32_t next = *clsno + 1;
+
+            while ((index < slots) && (next <= volume->last_clsno))
+            {
+                if (volume->type == DOSFS_VOLUME_TYPE_FAT16)
+                {
+                    if ((next >= DOSFS_CLSNO_RESERVED16) ||
+                        (DOSFS_FTOHS(((const uint16_t*)data)[index]) != next))
+                        break;
+                }
+                else if ((DOSFS_FTOHL(((const uint32_t*)data)[index]) & 0x0fffffff) != next)
+                    break;
+                (*run)++;
+                index++;
+                next++;
+            }
+        }
+    }
+#endif
+
+    return status;
+}
+
 static int dosfs_file_read(dosfs_volume_t *volume, dosfs_file_t *file, uint8_t *data, uint32_t count, uint32_t *p_count)
 {
     int status = F_NO_ERROR;
     dosfs_device_t *device;
     uint32_t blkno, blkno_e, blkcnt, clsno, position, total, size;
     dosfs_cache_entry_t *entry;
+    uint16_t run = file->read_run;
 
     device = DOSFS_VOLUME_DEVICE(volume);
 
@@ -8334,7 +8387,7 @@ static int dosfs_file_read(dosfs_volume_t *volume, dosfs_file_t *file, uint8_t *
 		else
 #endif /* (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1) */
 		{
-		    status = dosfs_cluster_chain_seek(volume, clsno, 1, &clsno);
+		    status = dosfs_file_read_next(volume, file, &clsno, &run);
 
 		    if (status == F_NO_ERROR)
 		    {
@@ -8397,7 +8450,7 @@ static int dosfs_file_read(dosfs_volume_t *volume, dosfs_file_t *file, uint8_t *
 			else
 #endif /* (DOSFS_CONFIG_CONTIGUOUS_SUPPORTED == 1) */
 			{
-			    status = dosfs_cluster_chain_seek(volume, clsno, 1, &clsno);
+			    status = dosfs_file_read_next(volume, file, &clsno, &run);
 			    
 			    if (status == F_NO_ERROR)
 			    {
@@ -8470,6 +8523,7 @@ static int dosfs_file_read(dosfs_volume_t *volume, dosfs_file_t *file, uint8_t *
         
             if (status == F_NO_ERROR)
             {
+                file->read_run = run;
                 file->position = position;
                 file->clsno = clsno;
                 file->blkno = blkno;
