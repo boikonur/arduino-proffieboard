@@ -1,60 +1,23 @@
-# Arduino core for [Proffieboard](https://fredrik.hubbe.net/lightsaber/v6/)
+# Proffieboard for Arduino IDE
 
-| Board | MCU | SD card setting for ProffieOS |
-| --- | --- | --- |
-| Proffieboard V1 | STM32L433CC | SPI |
-| Proffieboard V2 | STM32L433CC | SPI |
-| Proffieboard V3 | STM32L452RE | SDIO High Speed (`dosfs=sdmmc1`) |
+Use this package to upload ProffieOS to a V1, V2 or V3 lightsaber board.
+Windows users with a V3 can choose **Proffie Fast** for quicker uploads.
 
-Sketches can use `PROFFIEBOARD_VERSION` (1, 2 or 3) or the board-specific
-`ARDUINO_PROFFIEBOARD_V1`, `ARDUINO_PROFFIEBOARD_V2` and `ARDUINO_PROFFIEBOARD_V3` macros.
+## 🚀 Upload to your saber
 
-The Windows x64 [proffie-dfu.exe](tools/windows/proffie-dfu.exe) is built from
-[dfu-util f9a537c](https://sourceforge.net/p/dfu-util/dfu-util/ci/f9a537c93935d9d536b5ea29b54a226160b2b111/tree/)
-with [libusb 1.0.29](https://github.com/libusb/libusb/tree/v1.0.29).
+Before you start, check which board version you have and use a USB cable that supports data.
+[First-time setup and USB drivers](https://pod.hubbe.net/proffieboard-setup.html) · [Install this fork](TECHNICAL.md#using-this-fork)
 
-## Using this fork
+1. Open `ProffieOS.ino` in Arduino IDE. Check that the selected configuration is for your saber.
+2. Connect your board. Under **Tools → Board**, select your Proffieboard version.
+3. Under **Tools → Port**, choose the port that appeared when you plugged in the board.
+4. On Windows with V3, choose **Tools → Uploader → Proffie Fast**. For other boards or operating systems, keep the defaults.
+5. Click **Upload** (→). Wait for Arduino to confirm success and the board to reconnect before unplugging it.
 
-1. Place this checkout under `hardware/profezzorn/stm32l4` in your Arduino sketchbook.
-2. Use the xPack Arm GCC 15.2.1 toolchain with the bundled LTO libraries.
-3. Restart the Arduino IDE and select your board. The SD settings in the table are the defaults for new selections.
+## 🔧 If you get stuck
 
-On V3 the driver requests high speed and checks the card's CMD6 response before
-switching to 48 MHz. Select SDIO Default Speed (`dosfs=sdmmc`) to keep the clock
-at 24 MHz. The saved `sdspi` option also uses standard-speed SDIO on V3.
+- **No port appears?** Try another USB data cable and check the [USB drivers](https://pod.hubbe.net/proffieboard-setup.html).
+- **Missing Uploader on Windows V3?** Click **Tools → Reload Board Data** and select V3 from this fork again.
+- **Fast upload fails?** Choose **Tools → Uploader → Proffie Default** and retry. If needed, choose **Original dfu-util 0.9**.
 
-## 🚀 Upload ProffieOS from Arduino IDE
-
-1. Open `ProffieOS.ino` and check your saber configuration.
-2. Connect one board by USB. Select **Tools → Board** and **Tools → Port**.
-3. On Windows V3, choose **Tools → Uploader → Proffie Fast**.
-4. Click **Upload** and wait for the board to reconnect.
-
-**V3 settings:** Serial · SDIO High Speed · 80 MHz · Half CPU Speed · Smallest Code
-
-**Upload stalled?** Try **Proffie Default**, then **Original dfu-util 0.9**.
-[USB setup and drivers](https://pod.hubbe.net/proffieboard-setup.html)
-
-## Rebuilding the system libraries
-
-Arduino links the prebuilt libraries in `system/STM32L4xx/Lib`. After editing the system sources,
-run the following commands from the repository root with GNU Make and the matching toolchain.
-
-```sh
-make -C system/STM32L4xx/Source clean
-make -C system/STM32L4xx/Source TOOLS=/path/to/xpack-arm-none-eabi-gcc-15.2.1-1.1 install
-```
-
-V1 and V2 share the STM32L433 library. V3 uses the STM32L452 library.
-
-## Testing and maintenance
-
-Use the [test strategy](tests/STRATEGY.md) to select checks and the [test cases](tests/CASES.md)
-for procedures and expected results. The [runner guide](tests/README.md) explains how to
-build and inspect images without uploading them. See the [maintenance review](MAINTENANCE.md) for
-the verified fixes, release blockers and next investigations.
-
-## Credits
-
-Based on [Arduino Proffieboard](https://github.com/profezzorn/arduino-proffieboard)
-and the [Arduino STM32L4 core](https://github.com/GrumpyOldPizza/arduino-STM32L4).
+[Technical guide for developers](TECHNICAL.md)
