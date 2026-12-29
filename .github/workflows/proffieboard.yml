@@ -113,7 +113,7 @@ jobs:
         if: always()
         run: |
           "### ${{ matrix.libraries }} libraries on ${{ matrix.os }}" >> $env:GITHUB_STEP_SUMMARY
-          "Only completed rows are shown. A full run has 18 images and 3 required overlap rejections. No hardware was exercised." >> $env:GITHUB_STEP_SUMMARY
+          "Only completed rows are shown. A full run has 25 images and 3 required overlap rejections. No hardware was exercised." >> $env:GITHUB_STEP_SUMMARY
           if (Test-Path reports/results.csv) {
             "" >> $env:GITHUB_STEP_SUMMARY
             "| Board | Sketch | Options | Result | Flash bytes | Static RAM bytes |" >> $env:GITHUB_STEP_SUMMARY
