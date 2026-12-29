@@ -2,7 +2,7 @@
 
 Start with the [strategy](STRATEGY.md) and [test cases](CASES.md). This guide covers the automated subset.
 
-Use Python 3.11, Arduino CLI 1.2.0 with its built-in tools, and xPack Arm GCC 15.2.1-1.1. The [workflow](../.github/workflows/proffieboard.yml) pins the compiler downloads and ProffieOS revision. Windows and Linux both compile firmware from source. Linux x64 needs the i386 loader for the bundled dfu-suffix tool. Open the Actions job summary for completed cases and download the board reports for logs, sizes and SHA-256 hashes of the complete DFU files. The reports exclude firmware.
+Use Python 3.11, Arduino CLI 1.2.0 with its built-in tools, and xPack Arm GCC 15.2.1-1.1. The [workflow](../.github/workflows/proffieboard.yml) pins the compiler downloads and both ProffieOS revisions. The additional Linux audio-sd job saves its own report for comparison with the upstream Linux job. Windows and Linux both compile firmware from source. Linux x64 needs the i386 loader for the bundled dfu-suffix tool. Open the Actions job summary for completed cases and download the board reports for logs, sizes and SHA-256 hashes of the complete DFU files. The reports exclude firmware.
 
 ```powershell
 python -m pip install -r tests/requirements.txt

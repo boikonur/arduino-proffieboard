@@ -35,7 +35,7 @@ jobs:
         run: python tests/test_upload.py
 
   boards:
-    name: V1–V3 / ${{ matrix.os }}
+    name: V1–V3 / ${{ matrix.os }}${{ matrix.suffix }}
     strategy:
       fail-fast: false
       matrix:
@@ -46,6 +46,12 @@ jobs:
           - os: ubuntu-24.04
             archive: linux-x64.tar.gz
             sha256: da6a49ad4003944b823c6c93702a8787c922ab34bd7e918ec0eaf6933a9b1ff6
+          - os: ubuntu-24.04
+            archive: linux-x64.tar.gz
+            sha256: da6a49ad4003944b823c6c93702a8787c922ab34bd7e918ec0eaf6933a9b1ff6
+            suffix: -audio-sd
+            consumer: boikonur/ProffieOS
+            revision: 97818dc04ff4ba7ac6208ca75e80e5f4eb9cfe06
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     defaults:
@@ -57,8 +63,8 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          repository: profezzorn/ProffieOS
-          ref: 3c991a7ff224b3e486402efcb9f724b517921488 # 8.10
+          repository: ${{ matrix.consumer || 'profezzorn/ProffieOS' }}
+          ref: ${{ matrix.revision || '3c991a7ff224b3e486402efcb9f724b517921488' }} # 8.10
           path: consumer/ProffieOS
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
@@ -104,7 +110,7 @@ jobs:
       - name: Summarize completed cases, including partial runs
         if: always()
         run: |
-          "### Source build on ${{ matrix.os }}" >> $env:GITHUB_STEP_SUMMARY
+          "### Source build on ${{ matrix.os }}${{ matrix.suffix }}" >> $env:GITHUB_STEP_SUMMARY
           "Only completed rows are shown. A full run has 25 images and 3 required overlap rejections. No hardware was exercised." >> $env:GITHUB_STEP_SUMMARY
           if (Test-Path reports/results.csv) {
             "" >> $env:GITHUB_STEP_SUMMARY
@@ -118,7 +124,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: board-reports-${{ matrix.os }}
+          name: board-reports-${{ matrix.os }}${{ matrix.suffix }}
           path: |
             reports/results.csv
             reports/*.log

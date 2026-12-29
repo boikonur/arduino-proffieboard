@@ -281,13 +281,34 @@ RAM media tests covered FAT12/16/32, fragmented and full volumes, reported alloc
 
 These tests cover supported DOSFS FAT layouts. They do not establish compatibility with exFAT, every controller, every media condition or all card latencies. Repeat the bench work on other cards and SPI boards. Measure headroom with the actual application and available RAM.
 
+## Stock mixer with WAV read-ahead
+
+Use [SD-23 and SD-24](tests/CASES.md#storage-fault-experiments) with [this ProffieOS branch revision](https://github.com/boikonur/ProffieOS/tree/97818dc04ff4ba7ac6208ca75e80e5f4eb9cfe06). The [reader](cores/stm32l4/DOSFSBufferedReader.h) publishes completed ranges for a single interrupt consumer. ProffieOS can use that data during foreground storage locks. Its automatic global settings path keeps the latest changes until idle. Explicit writes and ordered edits can still block. The board core alone does not change application policy.
+
+The V3 test used the production seven-player mixer, 512-sample rings, two active mono 44.1 kHz 16-bit streams, PendSV and SAI DMA. A bench command loop replaced normal prop startup. Two 16 KiB input slots supplied cached bytes. The two passes used the same FAT32 card and 4-bit bus. Each row covers five 16 MiB files or overwrites in 4 KiB requests, including new growth and both open and reopened reservations. Durations include foreground cache preparation.
+
+| Build and clock | Largest request without added delay | Reopened reservation, largest request | Missing samples, both voices |
+| --- | ---: | ---: | ---: |
+| Development, 24 MHz | 31.920 ms | 11.521 ms | 0 |
+| Development, 48 MHz | 39.819 ms | 10.398 ms | 0 |
+| Final, 24 MHz | 31.070 ms | 123.528 ms with delay | 0 |
+| Final, 48 MHz | 25.412 ms | 124.132 ms with delay | 0 |
+
+The development harness requested an extra refill after unlock. The final harness relied on the application scheduler alone and added two **120 ms** waits under the foreground lock during each reopened reservation pass. Interrupts remained enabled. These four delays are synthetic. All 320 MiB matched after remount. During the ten final write runs, the decoder checked 7,390,208 input bytes against the WAV patterns, including 4,295,680 served while locked. There were no mismatches, locked decoder file reads, input shortfalls or SAI/DMA errors.
+
+Four separate batches each changed volume 4,096 times during playback. Each produced one new generation after audio and storage became idle. The checked saves took 438–473 ms on fresh scratch paths and restored the expected values after remount. The firmware and EEPROM matched the original full flash image after restoration. Free space, root inventory and both FAT checksums matched after scratch cleanup.
+
+A separate 2 MiB forward read in 512-byte pieces on the final build measured 1.87 and 2.03 MiB/s in ordinary read calls at 24 and 48 MHz. A 4 KiB buffered reader reached 5.92 and 8.08 MiB/s. Median calls fell to 5 µs while p99 rose to 654 and 477 µs. Individual cold reads still depend on the card.
+
+This is digital evidence from one board and one card. RAM-backed FAT12/16/32 tests covered fragmented reads, seeks and interrupted refills. Simulated stalls beyond the cache duration still caused shortfalls. Test additional voices, stereo, effect changes and other cards separately. There is no universal upper bound on usable storage service time in this design.
+
 ## Next work in order
 
 | Priority and owner | Next change or investigation | Acceptance and rollback |
 | --- | --- | --- |
 | P0 · host tools | Check the native bundled tool's actual listing on every host and MCU family. The launchers reject unknown layouts and older V3 stubs using the L433 stack. Rebuild the full image with this fork. | Run HOST-01 against recorded listings before HW-02. Stop on unknown geometry or unclear identity. Independently identify V1 and V2. A matching layout cannot detect a same-size substitute or a device swap after the scan. |
 | P0 · USB bench | Verify suspend on an enumerated host, then physical removal during queued transfers. Compare throughput, interrupt latency and callbacks on both MCU families. | Run HW-02 and IO-12 through IO-14. Require recovery without a power cycle, no cross-session bytes and one release for every accepted buffer. Check audio timing under sustained writes. |
-| P0 · storage and bench | Repeat SD-15, SD-16, SD-18, SD-20 and SD-21 across cards and on physical V1/V2 SPI where applicable. Measure refill headroom and save latency under a prop workload, including fragmented media. | Finish HW-04 with a bus capture, audio and safe USB handoff. Preserve the previous build and a checked media image for rollback. |
+| P0 · storage and bench | Repeat SD-15, SD-16, SD-18, SD-20, SD-21, SD-23 and SD-24 across cards and on physical V1/V2 SPI where applicable. Measure refill headroom and save latency under a prop workload, including fragmented media. | Finish HW-04 with a bus capture, audio and safe USB handoff. Preserve the previous build and a checked media image for rollback. |
 | P1 · peripherals | Confirm the Wire boundary with a second controller and bus capture. Review unused timer ownership and SAI shutdown if external clocks stop. | Run IO-15 and HW-05. Check overflow status in the callback and ensure a clean next message. |
 | P1 · packaging | Compare the two hosted reports. Rebuild a release archive in a clean environment, reconcile the source version and package index, and verify checksum, installed tools and board discovery. Check the 32-bit Linux helper and Intel macOS binaries on supported hosts. | Run PKG-01 through PKG-03 on the distribution itself. A source build cannot certify the release archive. Keep the previous package available until the candidate passes. |
 

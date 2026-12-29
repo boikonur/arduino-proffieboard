@@ -183,6 +183,23 @@ See [the measurements and limitations](MAINTENANCE.md#sd-writes-during-playback)
 See [the storage cases](tests/CASES.md#storage-fault-experiments) for
 fault injection on simulated media and the physical throughput procedure.
 
+### Serving WAV data while storage is busy
+
+The [ProffieOS integration](https://github.com/boikonur/ProffieOS/blob/97818dc04ff4ba7ac6208ca75e80e5f4eb9cfe06/SD_AUDIO.md)
+uses this core's `DOSFS_BUFFERED_READER_PREFETCH` capability. A foreground
+owner calls `prefetch()` before writing. Each call transfers at most 2 KiB
+and can do nothing if there is insufficient free space or no more data.
+A higher priority consumer on the same core may call `readCached(dst, n)`
+during prefetch. It returns all requested bytes or zero. A miss leaves the
+position unchanged. The consumer must never interrupt open, ordinary read,
+seek or close. Use one producer and one consumer per reader.
+
+V3 defaults to two 16 KiB slots in the paired application. The stock
+512-sample mixer rings stay in place. Further files use ordinary reads.
+The board package alone does not allocate that pool. Check RAM headroom
+and test the actual voice count. Do not select card timings by model or
+assume a fixed bound on write latency.
+
 ## Editing a driver
 
 Edit the C file in [cores/stm32l4/system](cores/stm32l4/system), such as

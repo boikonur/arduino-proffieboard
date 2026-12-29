@@ -12,7 +12,7 @@ Use the [strategy and result form](STRATEGY.md) to record each run. Each row or 
 
 ### PKG-02 · Consumer and size regression · P1 · CI and review
 
-1. Use a disposable checkout of ProffieOS 8.10 at the workflow revision. Enable only the supplied default Proffieboard configuration. Keep a second untouched copy for comparison.
+1. Use a disposable checkout of ProffieOS 8.10 at the upstream workflow revision. Repeat on Linux with the pinned audio-sd revision and keep its results separate. Enable only the supplied default Proffieboard configuration. Keep a second untouched copy for comparison.
 2. Build the three defaults, V3 with `dosfs=sdmmc` and V3 with `watchdog=8s`. Compare each successful image with its baseline. Subtract 16 from DFU file size and compare with the linker's image end minus 0x08000000. Independently compare Arduino's printed size and the allocated flash sections.
 3. Expect five successful consumer builds without unresolved symbols, LTO mismatches or undeclared memory regions. Record payload and static RAM per selection. Investigate any unexplained delta, including missing exception tables. CI checks the payload against the linker. The printed-size comparison is manual.
 
@@ -190,6 +190,18 @@ Use HW-04 safeguards and a verified recovery image. Disable USB storage. Keep th
 1. Seed two sectors with a recognizable old pattern in a RAM device. Reserve a file over them. Flush the first sector of new data and start a second write with deferred completion. Trigger the stop from a different file's directory lookup.
 2. Fail the SPI stop or ready wait, SDMMC stop command, or subsequent status query. Also return a generic card error with a working transport. Let the device recover and the metadata read retry successfully. Require the original file to retain its first error. Check the transport still returns the fault for recovery and drops the completed owner.
 3. Check error, flush and close, then remount. Only the first sector may be visible. Repeat with a previously failed writer, no owner, write protection, ECC and clean status. Preserve existing status routing. Never inject these faults on a physical card.
+
+### SD-23 · WAV reads during an SD lock · P0 · Review and bench
+
+1. On a RAM volume, use known bytes and cache sizes of one, three, eight and 32 sectors. Interrupt each prefetch before publication. Read across wrap, seek within and outside the window, then inject a short read or error. Expect only confirmed bytes, no filesystem calls from `readCached`, and no cursor movement on a cache miss. Check EOF including a partial final sector.
+2. With the [paired ProffieOS revision](https://github.com/boikonur/ProffieOS/tree/97818dc04ff4ba7ac6208ca75e80e5f4eb9cfe06), count DMA calls, requested and returned samples per player, and bytes read by the locked decoder. Use two known, quiet mono 44.1 kHz 16-bit streams, seven slots and stock 512-sample rings. Repeat SD-21 growth, overwrite and reservation tests at both supported speeds. Check each decoded input against its file offset. No unexpected short read, duplicate frame, missing sample or DMA error is acceptable for the recorded workload.
+3. On an approved scratch card, deliberately hold the foreground lock for another 120 ms twice during the reopened reservation run, with interrupts running. Separate the injected duration from natural timing. Simulate nested locks, a full PendSV queue, stops during normal and cached reads, a third voice, stereo and delays beyond available data. Expect no locked decoder file I/O, release after a stop, retry after a refused enqueue, and ordered recovery even when the cache runs out. Record each limit. Remount, compare the scratch file, then verify and remove test data as in SD-21.
+
+### SD-24 · Deferred global settings · P0 · Review and bench
+
+1. In a disposable build redirect both global settings names to new scratch paths. Enable `SAVE_VOLUME`. Establish a clean restore and play two voices. Change volume 4,096 times, polling the normal save path. Hold an SD lock when playback stops and poll again. Require the previous iteration and both files to remain unchanged while busy.
+2. Unlock and poll at idle. Expect one successful generation with the final value. Remount and validate header, checksum and restored value. Repeat for the alternate slot. Verify both before cleanup. On simulated media also revert a change, swap volumes, delay a mount, and hold USB ownership. No stale change may reach another volume.
+3. Simulate inaccessible slots, short headers and payloads, and failed seeks, writes, flushes and closes with and without buffered output. A failed operation must preserve the last good copy. Require no automatic retry loop after an ambiguous failure. Restore from known good data, retry explicitly and check the new generation. Test missing and obsolete preset files, a corrupt source, and failed initialization. Require bounded attempts and safe fallback.
 
 ## Arduino interfaces
 
