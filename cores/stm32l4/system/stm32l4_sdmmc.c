@@ -996,6 +996,19 @@ static int stm32l4_sdmmc_read_stop(stm32l4_sdmmc_t *sdmmc)
     return status;
 }
 
+/* Another file can finish this write and retry its own operation.
+ * Keep the first error on the writer as well as returning it for recovery.
+ */
+static void stm32l4_sdmmc_write_complete(stm32l4_sdmmc_t *sdmmc, int status)
+{
+    if ((status != F_NO_ERROR) && (sdmmc->p_status != NULL) && (*sdmmc->p_status == F_NO_ERROR))
+    {
+        *sdmmc->p_status = status;
+    }
+
+    sdmmc->p_status = NULL;
+}
+
 static int stm32l4_sdmmc_write_stop(stm32l4_sdmmc_t *sdmmc)
 {
     int status = F_NO_ERROR;
@@ -1015,6 +1028,10 @@ static int stm32l4_sdmmc_write_stop(stm32l4_sdmmc_t *sdmmc)
 	{
 	    status = stm32l4_sdmmc_write_sync(sdmmc, errors);
 	}
+    }
+    else
+    {
+        stm32l4_sdmmc_write_complete(sdmmc, status);
     }
 
     return status;
@@ -1102,7 +1119,7 @@ static int stm32l4_sdmmc_write_sync(stm32l4_sdmmc_t *sdmmc, uint32_t response)
 	    
     }
 
-    sdmmc->p_status = NULL;
+    stm32l4_sdmmc_write_complete(sdmmc, status);
 				
     return status;
 }
