@@ -204,7 +204,7 @@ fault injection on simulated media and the physical throughput procedure.
 
 ### Serving WAV data while storage is busy
 
-The [ProffieOS integration](https://github.com/boikonur/ProffieOS/blob/0b211e0bd415d4c0716f96f89a4fb54a7e37633e/SD_AUDIO.md)
+The [ProffieOS integration](https://github.com/boikonur/ProffieOS/blob/67756e73af37fb26afdd39f9ac8cc930bbc5a1e8/SD_AUDIO.md)
 uses this core's `DOSFS_BUFFERED_READER_PREFETCH` capability. A foreground
 owner calls `prefetch()` before writing. Each call transfers at most 2 KiB
 and can do nothing if there is insufficient free space or no more data.
